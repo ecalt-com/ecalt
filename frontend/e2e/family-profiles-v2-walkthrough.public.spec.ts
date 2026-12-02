@@ -1,5 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { adminAuth, createFirebaseUser, deleteFirebaseUser, signInAs } from './signin'
@@ -9,16 +11,58 @@ import { loadE2EEnv } from './env'
 // for demos and review. One continuous video, dark mode, against the dev
 // deployment, with a throwaway parent that is deleted at the end.
 //   npx playwright test e2e/family-profiles-v2-walkthrough.public.spec.ts --project=public
-// The video is copied to e2e/.videos/family-profiles-v2-walkthrough.webm.
+// The video is written to e2e/videos/family-profiles-v2-walkthrough.mp4.
+// Frames come from Chrome's screencast at 2x pixel density (not Playwright's
+// low-bitrate recorder) and are encoded once with ffmpeg.
 const env = loadE2EEnv()
 const DIR = path.dirname(fileURLToPath(import.meta.url))
-const VIDEO_OUT = path.join(DIR, '.videos', 'family-profiles-v2-walkthrough.webm')
+const VIDEO_OUT = path.join(DIR, 'videos', 'family-profiles-v2-walkthrough.mp4')
+const HOLD_SCALE = 1.6 // longer pauses on every caption
+const SLOWDOWN = 1.25 // and the whole video stretched a little
 const PIN = '4821'
 
 test.use({
-  video: { mode: 'on', size: { width: 1280, height: 900 } },
+  video: 'off',
   viewport: { width: 1280, height: 900 },
+  deviceScaleFactor: 2,
 })
+
+// Capture high-quality screencast frames and return a function that stops the
+// capture and encodes them into VIDEO_OUT.
+async function startRecording(page: Page) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecalt-frames-'))
+  const frames: { file: string; ts: number }[] = []
+  const cdp = await page.context().newCDPSession(page)
+  cdp.on('Page.screencastFrame', (f) => {
+    const file = path.join(dir, `${String(frames.length).padStart(6, '0')}.jpg`)
+    fs.writeFileSync(file, Buffer.from(f.data, 'base64'))
+    frames.push({ file, ts: f.metadata.timestamp ?? Date.now() / 1000 })
+    cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {})
+  })
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 100, maxWidth: 2560, maxHeight: 1800, everyNthFrame: 1 })
+  const stoppedAt = () => Date.now() / 1000
+
+  return async () => {
+    const end = stoppedAt()
+    await cdp.send('Page.stopScreencast').catch(() => {})
+    if (frames.length < 2) return
+    const lines: string[] = []
+    frames.forEach((f, i) => {
+      const next = i + 1 < frames.length ? frames[i + 1].ts : Math.max(end, f.ts + 1)
+      lines.push(`file '${f.file}'`, `duration ${Math.max(next - f.ts, 0.001).toFixed(4)}`)
+    })
+    lines.push(`file '${frames[frames.length - 1].file}'`) // concat quirk: repeat the last frame
+    const list = path.join(dir, 'frames.txt')
+    fs.writeFileSync(list, lines.join('\n'))
+    fs.mkdirSync(path.dirname(VIDEO_OUT), { recursive: true })
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list,
+      '-vf', `fps=30,setpts=${SLOWDOWN}*PTS,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p`,
+      '-c:v', 'libx264', '-crf', '16', '-preset', 'slow', '-movflags', '+faststart', VIDEO_OUT,
+    ])
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 // A caption pinned to the bottom of the page, so the video explains itself.
 // Re-added after every navigation because a reload clears the DOM.
@@ -36,7 +80,7 @@ async function say(page: Page, text: string, hold = 2200) {
     }
     el.textContent = t
   }, text)
-  await page.waitForTimeout(hold)
+  await page.waitForTimeout(hold * HOLD_SCALE)
 }
 
 async function idToken(uid: string): Promise<string> {
@@ -75,6 +119,7 @@ test('family profiles v2: the whole feature, start to finish', async ({ page, re
   test.setTimeout(300_000)
   const user = await createFirebaseUser(`${Date.now()}`, 'e2e-demo')
   const children: string[] = []
+  const stopRecording = await startRecording(page)
   try {
     // A US location keeps the demo teens active at once (no card check).
     await page.route('**/api/v1/geo/country', (route) => route.fulfill({ json: { country: 'US' } }))
@@ -199,11 +244,7 @@ test('family profiles v2: the whole feature, start to finish', async ({ page, re
 
     await say(page, 'One Google login. Separate profiles. The parent stays in control.', 3500)
   } finally {
-    await page.close()
-    try {
-      fs.mkdirSync(path.dirname(VIDEO_OUT), { recursive: true })
-      await page.video()?.saveAs(VIDEO_OUT)
-    } catch { /* the Playwright output folder still has the video */ }
+    try { await stopRecording() } catch (e) { console.error('video encode failed', e) }
     await cleanup(request, user.uid, children)
   }
 })
