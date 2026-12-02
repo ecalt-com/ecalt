@@ -20,6 +20,7 @@ import ReconsentBanner from './components/ReconsentBanner'
 import ErrorBoundary from './components/ErrorBoundary'
 import BirthYearGate from './components/auth/BirthYearGate'
 import IntentGate from './components/auth/IntentGate'
+import { useProfiles } from './lib/ProfileContext'
 import Under13Block from './components/auth/Under13Block'
 import ParentalConsentForm, { ConsentSentScreen } from './components/auth/ParentalConsentForm'
 
@@ -77,6 +78,7 @@ function PageSkeleton() {
 function AppShell() {
   const { needsOnboarding, postSignInPhase, parentEmail, completeBirthYear, completeIntent, markConsentSent, dismissPostSignIn } = useAuth()
   const { pathname } = useLocation()
+  const { needsPicker } = useProfiles()
   // The consent pages are parent-facing and often opened on the child's
   // device, where the child's session is active — the child's pending-consent
   // overlays must not cover them. The birth-year gate stays: a parent signing
@@ -169,7 +171,9 @@ function AppShell() {
         <ConsentSentScreen parentEmail={parentEmail} onSignOut={dismissPostSignIn} />
       )}
 
-      {needsOnboarding && <OnboardingModal />}
+      {/* Not over the "Who's learning?" picker: a parent's own interests are asked once
+          they have opened their own profile (the account is then no longer waiting to pick). */}
+      {needsOnboarding && !needsPicker && pathname !== '/profiles' && <OnboardingModal />}
       <ReconsentBanner />
       <KidModeNotice />
       <ImpersonationBanner />

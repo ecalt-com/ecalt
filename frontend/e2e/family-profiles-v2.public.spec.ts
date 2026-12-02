@@ -73,7 +73,7 @@ test('a new parent is asked who is learning and lands on the picker', async ({ p
     // New account: birth year first, then the intent question.
     await page.locator('#birth-month').selectOption('6')
     await page.locator('#birth-year').selectOption('1985')
-    await page.getByRole('button', { name: /continue|next|submit|get started/i }).first().click()
+    await page.getByRole('button', { name: /^Continue/ }).click()
 
     await expect(page.getByRole('heading', { name: "Who's learning on ECALT?" })).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /I'm a parent creating a child profile/ }).click()
@@ -94,7 +94,7 @@ test('"learning for myself" skips the family flow and is not asked again', async
     await page.goto('/')
     await page.locator('#birth-month').selectOption('6')
     await page.locator('#birth-year').selectOption('1985')
-    await page.getByRole('button', { name: /continue|next|submit|get started/i }).first().click()
+    await page.getByRole('button', { name: /^Continue/ }).click()
 
     await page.getByRole('button', { name: /I'm learning for myself/ }).click()
     await expect(page.getByText('What sparks your curiosity?')).toBeVisible({ timeout: 30_000 })
