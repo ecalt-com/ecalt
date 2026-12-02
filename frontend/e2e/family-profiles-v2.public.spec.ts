@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { adminAuth, createFirebaseUser, deleteFirebaseUser, signInAs } from './signin'
-import { loadE2EEnv } from './env'
+import { bypassHeaders, loadE2EEnv } from './env'
 
 // Family profiles v2 (backend/plans/family-profiles/netflix-profiles-v2.md):
 // the sign-up "who's learning" question, the picker on every launch, per-child
@@ -59,7 +59,7 @@ async function cleanup(request: APIRequestContext, uid: string, childUid?: strin
 }
 
 async function enterPin(page: Page) {
-  await page.getByLabel(/PIN/i).first().fill(PIN)
+  await page.locator('input[type=password]').fill(PIN)
   await page.keyboard.press('Enter')
 }
 
@@ -73,6 +73,7 @@ test('a new parent is asked who is learning and lands on the picker', async ({ p
     // New account: birth year first, then the intent question.
     await page.locator('#birth-month').selectOption('6')
     await page.locator('#birth-year').selectOption('1985')
+    await page.getByRole('checkbox').check()
     await page.getByRole('button', { name: /^Continue/ }).click()
 
     await expect(page.getByRole('heading', { name: "Who's learning on ECALT?" })).toBeVisible({ timeout: 30_000 })
@@ -94,6 +95,7 @@ test('"learning for myself" skips the family flow and is not asked again', async
     await page.goto('/')
     await page.locator('#birth-month').selectOption('6')
     await page.locator('#birth-year').selectOption('1985')
+    await page.getByRole('checkbox').check()
     await page.getByRole('button', { name: /^Continue/ }).click()
 
     await page.getByRole('button', { name: /I'm learning for myself/ }).click()
@@ -128,7 +130,11 @@ test('every new session opens the picker; a reload keeps the profile', async ({ 
     await expect(page.getByRole('link', { name: /Family/ })).toHaveCount(0)
 
     // A fresh session with the same login (new tab/window) shows the picker again.
-    const ctx = await browser.newContext({ storageState: await page.context().storageState(), colorScheme: 'dark' })
+    const ctx = await browser.newContext({
+      storageState: await page.context().storageState({ indexedDB: true }),
+      extraHTTPHeaders: bypassHeaders(env),
+      colorScheme: 'dark',
+    })
     const second = await ctx.newPage()
     await second.goto('/learn')
     await expect(second).toHaveURL(/\/profiles/, { timeout: 30_000 })
