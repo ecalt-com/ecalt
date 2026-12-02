@@ -13,7 +13,7 @@ time and drives the verification tier selection in Phase 2.
 from datetime import date
 from typing import Optional
 
-CONSENT_POLICY_VERSION = "1.0"
+CONSENT_POLICY_VERSION = "1.1"
 
 HARD_FLOOR_AGE = 13
 ADULT_AGE = 18
