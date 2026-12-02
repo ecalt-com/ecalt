@@ -7,6 +7,7 @@ from typing import Optional
 
 from app.services.language_service import for_journey_or_user, quiz_language, use_language
 from app.core.auth import get_active_user
+from app.services.child_features import ensure_feature_allowed
 from app.core.school_auth import is_school_student_uid, student_not_allowed
 from app.services.journey_access import assert_can_read_journey
 from app.services.quiz_service import (
@@ -47,6 +48,7 @@ async def generate_quiz_endpoint(
     body: QuizGenerateRequest,
     uid: str = Depends(get_active_user),
 ):
+    ensure_feature_allowed(uid, "quiz")
     if body.journey_id:
         assert_can_read_journey(uid, body.journey_id)
     elif is_school_student_uid(uid):

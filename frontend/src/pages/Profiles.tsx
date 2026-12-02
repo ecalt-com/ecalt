@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Lock, Plus, Loader2 } from 'lucide-react'
+import { Lock, Plus, Loader2, Settings2 } from 'lucide-react'
 import PageMeta from '../components/PageMeta'
 import ProfileAvatar from '../components/family/ProfileAvatar'
 import { useAuth } from '../lib/AuthContext'
 import { useProfiles } from '../lib/ProfileContext'
+import { getStoredProfileChoice } from '../lib/profileStore'
 
 // "Who's learning?" — the profile picker for accounts with child profiles.
 export default function Profiles() {
   const navigate = useNavigate()
   const { user, loading: authLoading } = useAuth()
-  const { loaded, account, profiles, activeProfile, isKidMode, switchTo, ensureParentUnlock } = useProfiles()
+  const { loaded, account, profiles, activeProfile, isKidMode, lastProfileUid, switchTo, ensureParentUnlock } = useProfiles()
   const [switching, setSwitching] = useState<string | null>(null)
 
   useEffect(() => {
@@ -27,7 +28,9 @@ export default function Profiles() {
 
   const pick = async (uid: string) => {
     if (switching) return
-    if (uid === activeProfile?.uid) { navigate('/learn'); return }
+    // Already this launch's profile: just continue. With no choice made yet the
+    // parent tile is not "active" — it still needs the PIN and must be recorded.
+    if (uid === getStoredProfileChoice()) { navigate('/learn'); return }
     setSwitching(uid)
     const ok = await switchTo(uid)
     if (!ok) setSwitching(null)
@@ -36,6 +39,14 @@ export default function Profiles() {
   const addChild = async () => {
     if (await ensureParentUnlock('Enter your parent PIN to add a child.')) navigate('/family?add=1')
   }
+
+  const manage = async () => {
+    if (await ensureParentUnlock('Enter your parent PIN to manage profiles.')) navigate('/family')
+  }
+
+  // The tile to highlight: the current profile while inside one, otherwise the
+  // one used last on this device.
+  const highlightUid = isKidMode ? activeProfile?.uid : lastProfileUid
 
   const tiles = [
     { uid: account.uid, name: account.display_name, avatar: account.avatar, photo: account.photo_url, parent: true, note: null as string | null },
@@ -63,9 +74,10 @@ export default function Profiles() {
             key={t.uid}
             onClick={() => pick(t.uid)}
             disabled={!!switching}
+            aria-label={`Continue as ${t.name?.split(' ')[0] ?? 'me'}`}
             className="group flex flex-col items-center gap-3 p-3 rounded-2xl transition-all hover:bg-slate-100/70 dark:hover:bg-slate-800/40 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
           >
-            <div className={`relative transition-transform group-hover:scale-105 ${t.uid === activeProfile?.uid ? 'ring-2 ring-violet-500 ring-offset-2 ring-offset-[var(--bg-primary)] rounded-3xl' : ''}`}>
+            <div className={`relative transition-transform group-hover:scale-105 ${t.uid === highlightUid ? 'ring-2 ring-violet-500 ring-offset-2 ring-offset-[var(--bg-primary)] rounded-3xl' : ''}`}>
               <ProfileAvatar name={t.name} avatar={t.avatar} photoUrl={t.photo} size="lg" />
               {t.parent && profiles.length > 0 && (
                 <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-white dark:bg-slate-800 shadow flex items-center justify-center">
@@ -97,6 +109,15 @@ export default function Profiles() {
           </button>
         )}
       </div>
+
+      {!isKidMode && (
+        <button
+          onClick={manage}
+          className="mt-10 inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-sm text-slate-600 dark:text-slate-300 hover:border-violet-400 hover:text-violet-600 dark:hover:text-violet-400 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+        >
+          <Settings2 size={16} /> Manage profiles
+        </button>
+      )}
     </div>
   )
 }

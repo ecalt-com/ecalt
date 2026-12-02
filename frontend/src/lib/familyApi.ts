@@ -25,6 +25,7 @@ export interface FamilyChild {
   streak_days: number
   managed: boolean | null
   chat_enabled: boolean | null
+  features: ChildFeatures
   content_age_band: ContentAgeBand | null
   weekly_digest_enabled: boolean | null
   transcript_visibility: TranscriptVisibility | null
@@ -33,6 +34,20 @@ export interface FamilyChild {
   verified_at: string | null
   linked_at: string
 }
+
+// Parent-approved features (backend services/child_features.py). Resolved set:
+// the age defaults overlaid with the parent's choices; 'chat' mirrors chat_enabled.
+export type FeatureKey = 'chat' | 'explore' | 'marketplace' | 'quiz' | 'mind_signature' | 'spark'
+export type ChildFeatures = Record<FeatureKey, boolean>
+
+export const FEATURE_INFO: { key: FeatureKey; label: string; help: string }[] = [
+  { key: 'chat', label: 'AI chat', help: 'Ask the AI tutor questions in chat' },
+  { key: 'explore', label: 'Explore', help: 'Ask any question to start a new journey' },
+  { key: 'marketplace', label: 'Community journeys', help: 'Browse journeys made by other learners' },
+  { key: 'quiz', label: 'Quizzes', help: 'Quiz questions at the end of each step' },
+  { key: 'mind_signature', label: 'Mind Signature', help: 'A summary of their learning strengths' },
+  { key: 'spark', label: 'Spark', help: 'Quick one-question answers on the home page' },
+]
 
 export const getChildren = (token: string): Promise<{ children: FamilyChild[] }> =>
   request('/api/v1/family/children', undefined, token)
@@ -214,11 +229,12 @@ export interface ChildSettings {
   content_age_band: ContentAgeBand | null
   transcript_visibility: TranscriptVisibility
   weekly_digest_enabled: boolean
+  features: ChildFeatures
 }
 
 export const patchChildSettings = (
   childUid: string,
-  patch: Partial<ChildSettings>,
+  patch: Partial<Omit<ChildSettings, 'features'>> & { features?: Partial<ChildFeatures> },
   token: string,
 ): Promise<{ child_uid: string; settings: ChildSettings }> =>
   request(`/api/v1/family/children/${childUid}/settings`, { method: 'PATCH', body: JSON.stringify(patch) }, token)
@@ -310,6 +326,7 @@ export interface PickerProfile {
   paused: boolean
   onboarding_done: boolean
   chat_enabled: boolean
+  features: ChildFeatures
   verification_required: boolean | null
 }
 
@@ -346,3 +363,11 @@ export const createClaimInvite = (childUid: string, token: string): Promise<Clai
 
 export const claimProfile = (code: string, token: string): Promise<{ status: string; uid: string }> =>
   request('/api/v1/users/claim', { method: 'POST', body: JSON.stringify({ code }) }, token)
+
+// Rename a child profile or change its avatar (parent PIN required).
+export const updateChildProfile = (
+  childUid: string,
+  patch: { display_name?: string; avatar?: string },
+  token: string,
+): Promise<{ uid: string; display_name: string; avatar: string | null }> =>
+  request(`/api/v1/family/children/${childUid}/profile`, { method: 'PATCH', body: JSON.stringify(patch) }, token)

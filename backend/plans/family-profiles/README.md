@@ -16,6 +16,7 @@
 | 2 | Frontend (see `frontend-changes.md`) | ✅ picker `/profiles`, PIN, kid-mode guard/notice, `/claim`, `/kids-login` removed |
 | 3 | Lifecycle: claim flow (`auth_identities`), age-up for profiles | ✅ `POST /users/claim`, claim invites, `_age_up_unclaimed_profile`, `_lifecycle_turn_13` |
 | 4 | Rollout: flag on, policy bump, copy, launch checklist | ⏳ copy updated; flag + policy bump + card-flow test still to do |
+| v2 | Netflix-style UX: sign-up intent question, picker on every launch, parent-approved features, age-band enforcement, shared plan — see `netflix-profiles-v2.md` | ✅ implemented 2026-12-02 (migration 026 not yet applied; E2E not yet run) |
 
 ---
 

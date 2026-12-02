@@ -8,11 +8,14 @@ import clsx from 'clsx'
 import Navigation from '../components/Navigation'
 import PageMeta from '../components/PageMeta'
 import { useAuth } from '../lib/AuthContext'
+import { useProfiles } from '../lib/ProfileContext'
+import AvatarPicker from '../components/family/AvatarPicker'
+import ProfileAvatar from '../components/family/ProfileAvatar'
 import { useToast } from '../lib/ToastContext'
 import { apiErrorCode } from '../lib/api'
 import {
   getChildren, getChildOverview, getChildActivity, getChildTranscript, getChildConsentRecord,
-  patchChildSettings, revokeChildConsent, cancelChildRevocation, reconsentChild,
+  patchChildSettings, updateChildProfile, FEATURE_INFO, revokeChildConsent, cancelChildRevocation, reconsentChild,
   exportChildData, deleteChild, createClaimInvite,
   type ChildOverview, type ClaimInvite, type FamilyChild as FamilyChildRow, type ChildActivity, type ChildTranscript, type ChildConsentRecord,
   type ChildSettings, type ContentAgeBand, type TranscriptVisibility,
@@ -621,6 +624,7 @@ function SettingsTab({
             content_age_band: child.content_age_band,
             transcript_visibility: child.transcript_visibility ?? 'summaries',
             weekly_digest_enabled: child.weekly_digest_enabled ?? true,
+            features: child.features,
           })
         }
       } catch { /* rendered below */ } finally {
@@ -630,7 +634,7 @@ function SettingsTab({
     return () => { cancelled = true }
   }, [uid, getToken])
 
-  const patch = async (change: Partial<ChildSettings>) => {
+  const patch = async (change: Parameters<typeof patchChildSettings>[1]) => {
     setSaving(true)
     try {
       const token = await getToken()
@@ -663,6 +667,34 @@ function SettingsTab({
 
   return (
     <div className="space-y-5">
+      {childRow && childRow.profile_type === 'profile' && (
+        <ProfileCard
+          uid={uid}
+          name={childRow.display_name ?? childName}
+          avatar={childRow.avatar}
+          onSaved={row => setChildRow(prev => prev && { ...prev, display_name: row.display_name, avatar: row.avatar })}
+        />
+      )}
+
+      <div className="glass-card rounded-2xl p-5 space-y-5">
+        <div>
+          <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide">What {childName} can use</h3>
+          <p className="text-xs text-slate-500 mt-1">Turn off anything you don't want in this profile. It takes effect straight away.</p>
+        </div>
+        {FEATURE_INFO.map(f => (
+          <SettingToggle
+            key={f.key}
+            label={f.label}
+            description={f.help}
+            on={settings.features?.[f.key] ?? true}
+            disabled={saving}
+            onToggle={v => patch({ features: { [f.key]: v } })}
+          />
+        ))}
+      </div>
+
+      {childRow && childRow.profile_type === 'profile' && <DeviceLockCard uid={uid} childName={childName} />}
+
       <div className="glass-card rounded-2xl p-5 space-y-5">
         <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Parental controls</h3>
 
@@ -672,13 +704,6 @@ function SettingsTab({
           on={settings.paused}
           disabled={saving}
           onToggle={v => patch({ paused: v })}
-        />
-        <SettingToggle
-          label="AI chat"
-          description="Allows the chat panel and the journey tutor."
-          on={settings.chat_enabled}
-          disabled={saving}
-          onToggle={v => patch({ chat_enabled: v })}
         />
         <SettingToggle
           label="Weekly digest"
@@ -864,6 +889,111 @@ function OwnLoginCard({ uid, childName, child }: { uid: string; childName: strin
           Give {childName} their own login
         </button>
       )}
+    </div>
+  )
+}
+
+// Rename a child profile or change its picture.
+function ProfileCard({ uid, name, avatar, onSaved }: {
+  uid: string
+  name: string
+  avatar: string | null
+  onSaved: (row: { display_name: string; avatar: string | null }) => void
+}) {
+  const { getToken } = useAuth()
+  const { addToast } = useToast()
+  const { refresh } = useProfiles()
+  const [editing, setEditing] = useState(false)
+  const [draftName, setDraftName] = useState(name)
+  const [draftAvatar, setDraftAvatar] = useState<string | null>(avatar)
+  const [saving, setSaving] = useState(false)
+
+  const save = async () => {
+    const trimmed = draftName.trim()
+    if (!trimmed) { addToast('Please enter a name.', 'error'); return }
+    setSaving(true)
+    try {
+      const token = await getToken()
+      if (!token) return
+      const row = await updateChildProfile(uid, {
+        ...(trimmed !== name ? { display_name: trimmed } : {}),
+        ...(draftAvatar && draftAvatar !== avatar ? { avatar: draftAvatar } : {}),
+      }, token)
+      onSaved(row)
+      await refresh()
+      setEditing(false)
+      addToast('Profile updated.')
+    } catch (e) {
+      if (apiErrorCode(e) === 'no_changes') setEditing(false)
+      else addToast("Couldn't save the profile. Please try again.", 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="glass-card rounded-2xl p-5">
+      <div className="flex items-center gap-4">
+        <ProfileAvatar name={name} avatar={avatar} size="lg" />
+        <div className="min-w-0 flex-1">
+          <p className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">{name}</p>
+          <p className="text-xs text-slate-500">Name and picture</p>
+        </div>
+        {!editing && (
+          <button
+            onClick={() => { setDraftName(name); setDraftAvatar(avatar); setEditing(true) }}
+            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 text-sm text-slate-700 dark:text-slate-200 hover:border-violet-400 transition-colors"
+          >
+            Edit
+          </button>
+        )}
+      </div>
+      {editing && (
+        <div className="mt-4 space-y-4">
+          <div>
+            <label htmlFor="profile-name" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Name</label>
+            <input
+              id="profile-name"
+              value={draftName}
+              maxLength={40}
+              onChange={e => setDraftName(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-800 dark:text-slate-100 text-sm focus:outline-none focus:border-violet-400 dark:focus:border-violet-500"
+            />
+          </div>
+          <AvatarPicker value={draftAvatar} onChange={setDraftAvatar} />
+          <div className="flex gap-2 justify-end">
+            <button onClick={() => setEditing(false)} disabled={saving} className="px-4 py-2 rounded-xl text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Cancel</button>
+            <button onClick={save} disabled={saving} className="btn-primary px-4 py-2 text-sm inline-flex items-center gap-2">
+              {saving && <Loader2 size={14} className="animate-spin" />} Save
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// "Keep this device on <child>'s profile": the picker is skipped here and the
+// parent PIN is needed to leave. Stored on this device only.
+function DeviceLockCard({ uid, childName }: { uid: string; childName: string }) {
+  const { deviceLockUid, setDeviceLock } = useProfiles()
+  const [busy, setBusy] = useState(false)
+  const on = deviceLockUid === uid
+  const toggle = async (v: boolean) => {
+    setBusy(true)
+    try { await setDeviceLock(v ? uid : null) } finally { setBusy(false) }
+  }
+  return (
+    <div className="glass-card rounded-2xl p-5">
+      <SettingToggle
+        label={`Keep this device on ${childName}'s profile`}
+        description={deviceLockUid && !on
+          ? 'This device is already kept on another profile. Turning this on replaces that.'
+          : "Opens straight into this profile on this device, and needs your PIN to leave. It doesn't affect your other devices."}
+        on={on}
+        disabled={busy}
+        onToggle={toggle}
+      />
     </div>
   )
 }

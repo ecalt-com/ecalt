@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { X, Loader2, ArrowRight, ArrowLeft, CheckCircle, CreditCard, Lock } from 'lucide-react'
-import clsx from 'clsx'
 import { useAuth } from '../../lib/AuthContext'
 import { useGeo } from '../../lib/GeoContext'
 import { useProfiles } from '../../lib/ProfileContext'
 import { apiErrorCode, type ApiError } from '../../lib/api'
-import { AVATARS, AVATAR_KEYS } from '../../lib/avatars'
+import { AVATAR_KEYS } from '../../lib/avatars'
+import AvatarPicker from './AvatarPicker'
 import { createChild, setParentPin, startCardVerification, verifyParentPin, type CreateChildResponse } from '../../lib/familyApi'
 import { setParentUnlock } from '../../lib/profileStore'
 import PinPad from './PinPad'
@@ -201,27 +201,7 @@ export default function AddChildWizard({ onClose, onCreated }: Props) {
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-800 dark:text-slate-100 text-sm placeholder:text-slate-400 focus:outline-none focus:border-violet-400 dark:focus:border-violet-500"
               />
             </div>
-            <fieldset className="mb-4">
-              <legend className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Profile picture</legend>
-              <div className="grid grid-cols-8 gap-1.5">
-                {AVATAR_KEYS.map(key => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setAvatar(key)}
-                    aria-label={key}
-                    aria-pressed={avatar === key}
-                    className={clsx(
-                      'aspect-square rounded-xl text-xl flex items-center justify-center transition-all',
-                      AVATARS[key].bg,
-                      avatar === key ? 'ring-2 ring-violet-500 scale-105' : 'opacity-70 hover:opacity-100',
-                    )}
-                  >
-                    {AVATARS[key].emoji}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
+            <div className="mb-4"><AvatarPicker value={avatar} onChange={setAvatar} /></div>
             <div className="mb-6 grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="child-birth-month" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">Birth month</label>

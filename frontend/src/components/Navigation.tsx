@@ -6,6 +6,7 @@ import ThemeToggle from './ThemeToggle'
 import { isStudentUid, useAuth } from '../lib/AuthContext'
 import { useSubscription } from '../lib/SubscriptionContext'
 import { useProfiles } from '../lib/ProfileContext'
+import { FEATURE_PAGES } from './family/ProfileRouting'
 import { useSchool } from '../lib/SchoolContext'
 import ProfileAvatar from './family/ProfileAvatar'
 
@@ -74,7 +75,12 @@ function AccountNavigation() {
   const withFamily = user && role === 'parent' && !isKidMode ? [...baseLinks, { to: '/family', label: 'Family' }] : baseLinks
   // Staff of at least one school (SchoolContext never loads schools in kid mode).
   const withSchool = schools.length > 0 ? [...withFamily, { to: '/school', label: 'School' }] : withFamily
-  const visibleLinks = isAdmin && !isKidMode ? [...withSchool, { to: '/admin', label: 'Admin' }] : withSchool
+  const withAdmin = isAdmin && !isKidMode ? [...withSchool, { to: '/admin', label: 'Admin' }] : withSchool
+  // Entry points the parent turned off for this child profile aren't offered.
+  const visibleLinks = withAdmin.filter(l => {
+    const f = FEATURE_PAGES.find(p => p.path === l.to)
+    return !(isKidMode && f && activeProfile?.features?.[f.key] === false)
+  })
   const hasProfiles = profiles.length > 0
   // Who the session currently acts as: a child profile, or the signed-in parent.
   const shownName = isKidMode ? activeProfile?.display_name ?? null : user?.displayName ?? null

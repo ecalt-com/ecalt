@@ -12,6 +12,7 @@ from app.models.schemas import Journey, JourneyStep, JourneysResponse, JourneyWi
 from app.models.visual_schemas import StepVisualResponse, VisualEvent, VisualEventRequest
 from app.services.visual_registry_service import get_step_visual as get_step_visual_row
 from app.services.visual_telemetry_service import record_event as record_visual_event
+from app.services.child_features import allowed_age_groups, ensure_feature_allowed, ensure_journey_age_ok
 from app.core.auth import get_optional_user, get_required_user, get_optional_acting_uid, get_acting_uid, get_active_acting_uid
 from app.core.database import get_db
 from app.core.limiter import limiter
@@ -353,12 +354,13 @@ def _reason_for(j: Journey, profile) -> tuple[str, str]:
 
 @router.get("/recommendations", response_model=RecommendationsResponse, summary="Personalised journey recommendations")
 async def journey_recommendations(background_tasks: BackgroundTasks, ctx: tuple = Depends(get_active_acting_uid)):
-    uid, _ = ctx
     """
     Returns up to 6 journey recommendations ranked by the user's interest profile.
     Cached for 24 hours per user; cache is invalidated on new explore calls or
-    journey step completions.
+    journey step completions. A child profile only gets journeys inside its age band.
     """
+    uid, _ = ctx
+    band = allowed_age_groups(uid)  # None = no restriction
     # ── Check DB cache ────────────────────────────────────────────────────────
     try:
         with get_db() as conn:
@@ -375,6 +377,8 @@ async def journey_recommendations(background_tasks: BackgroundTasks, ctx: tuple 
                     recs = []
                     for item in raw:
                         try:
+                            if band is not None and (item["journey"].get("age_group") or "all") not in band:
+                                continue
                             recs.append(RecommendationItem(
                                 journey=Journey(**item["journey"]),
                                 reason=item["reason"],
@@ -423,6 +427,7 @@ async def journey_recommendations(background_tasks: BackgroundTasks, ctx: tuple 
     candidates = [
         j for j in pool
         if j.id not in started_ids
+        and (band is None or (j.age_group or "all") in band)
     ]
     # Deduplicate by id
     seen_ids: set[str] = set()
@@ -580,13 +585,26 @@ def marketplace_journeys(
     """Journeys are surfaced here automatically once a scheduled job flags them as
     popular (unique learners / likes) and an admin approves them — see
     `_marketplace_popularity_scan` and `/admin/marketplace-queue`."""
-    response.headers["Cache-Control"] = "public, max-age=60, s-maxage=300"
+    ensure_feature_allowed(uid, "marketplace")
+    # The list depends on who is asking (own journeys are left out, a child profile
+    # sees only its age band), so it must never sit in a shared cache for a
+    # signed-in caller.
+    response.headers["Cache-Control"] = (
+        "private, max-age=60" if uid else "public, max-age=60, s-maxage=300"
+    )
 
     filters = ["marketplace_status = 'published'", "school_id IS NULL"]
     params: list = []
     if uid:
         filters.append("uid IS DISTINCT FROM %s")
         params.append(uid)
+    band = allowed_age_groups(uid)
+    if band is not None:
+        # A child profile's band wins over whatever age_group the client asks for.
+        filters.append("age_group = ANY(%s)")
+        params.append(band)
+        if age_group and age_group not in band:
+            age_group = None
     if age_group:
         filters.append("age_group = %s")
         params.append(age_group)
@@ -638,6 +656,7 @@ class LikeResponse(BaseModel):
 )
 def toggle_journey_like(journey_id: str, ctx: tuple = Depends(get_active_acting_uid)):
     uid, _ = ctx
+    ensure_feature_allowed(uid, "marketplace")
     # Likes feed the marketplace; school courses never enter it (D11).
     if assert_can_read_journey(uid, journey_id):
         raise journey_not_found()
@@ -690,6 +709,7 @@ def fork_journey(journey_id: str, ctx: tuple = Depends(get_active_acting_uid)):
     forking user. The fork starts private again — it earns its own place in the
     marketplace rather than inheriting the source's popularity/approval."""
     uid, _ = ctx
+    ensure_feature_allowed(uid, "marketplace")
     try:
         with get_db() as conn:
             with conn.cursor() as cur:
@@ -704,6 +724,9 @@ def fork_journey(journey_id: str, ctx: tuple = Depends(get_active_acting_uid)):
         raise HTTPException(status_code=500, detail="Fork failed")
 
     if not row:
+        raise HTTPException(status_code=404, detail="Marketplace journey not found")
+    groups = allowed_age_groups(uid)
+    if groups is not None and (row["age_group"] or "all") not in groups:
         raise HTTPException(status_code=404, detail="Marketplace journey not found")
 
     source = dict(row)
@@ -768,6 +791,12 @@ def submit_to_marketplace(journey_id: str, ctx: tuple = Depends(get_active_actin
     before it's publicly listed — this only requests review, it never
     publishes directly. A no-op if already pending/published."""
     uid, _ = ctx
+    if uid.startswith("prof_"):
+        # A child profile's journeys never go public; the marketplace is adults' to fill.
+        raise HTTPException(status_code=403, detail={
+            "error": "feature_disabled", "feature": "marketplace",
+            "message": "Child profiles can't share journeys publicly.",
+        })
     if assert_can_read_journey(uid, journey_id):
         raise journey_not_found()
     try:
@@ -809,6 +838,7 @@ def get_journey(journey_id: str, uid: Optional[str] = Depends(get_optional_user)
     journey = _db_journey(journey_id, uid) or _journey_map.get(journey_id)
     if not journey:
         raise HTTPException(status_code=404, detail="Journey not found")
+    ensure_journey_age_ok(uid, journey_id, journey.age_group)
     # A student opening an assigned course learns whether the tutor is on so the
     # UI can hide it rather than offer a tutor that 403s (SC-503).
     if is_school_student_uid(uid):

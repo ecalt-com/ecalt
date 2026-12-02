@@ -224,6 +224,10 @@ def get_signature_by_hash(verification_hash: str) -> dict | None:
                 FROM mind_signatures ms
                 JOIN users u ON ms.uid = u.uid
                 WHERE ms.verification_hash = %s
+                  -- Public lookup: never reveal a minor's, a profile's or a school student's
+                  -- signature, even to someone holding the hash.
+                  AND u.profile_type = 'account'
+                  AND COALESCE(u.age_group_flag, 'adult') = 'adult'
                 LIMIT 1
                 """,
                 (verification_hash,),

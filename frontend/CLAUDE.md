@@ -271,16 +271,18 @@ Admin starts a session from the Users tab → `ImpersonationContext` stores it, 
 
 ### Family profiles
 Children use ECALT as **profiles on the parent's Google login** — no child email or password. Contract: `../backend/plans/family-profiles/`.
-- `lib/profileStore.ts` (module-level, like `impersonationStore`): active profile per account in `localStorage` (`ecalt.activeProfile.<uid>`), parent unlock token in `sessionStorage` (cleared on entering a child profile), PIN-prompt hook for `api.ts`.
+- `lib/profileStore.ts` (module-level, like `impersonationStore`): the active profile is chosen **per launch** — `sessionStorage` `ecalt.activeProfile.<uid>`, so a new tab/window or a fresh sign-in shows the picker again and a reload keeps the profile. `localStorage`: `ecalt.lastProfile.<uid>` (only highlights a tile) and `ecalt.deviceLock.<uid>` ("keep this device on Emma": launches skip the picker; a profile chosen this launch wins). The old `localStorage` `ecalt.activeProfile.<uid>` is deleted on load. Parent unlock token in `sessionStorage` (cleared on entering a child profile), PIN-prompt hook for `api.ts`.
 - `lib/ProfileContext.tsx` (`useProfiles()`): loads `GET /family/profiles`; exposes `isKidMode`, `activeProfile`, `needsPicker`, `switchTo(uid)` (PIN to leave a child profile; full page reload so every context restarts as the new profile), `ensureParentUnlock(reason)` (call before raw-fetch parent actions: checkout, export, delete). Renders `PinPrompt`.
 - `components/family/ProfileRouting.tsx`: picker redirect (to `/profiles` until the device picks), `KidModeGuard` (parent-only pages → "for grown-ups" screen), `KidModeNotice` (disclosure to the child/teen).
 - In kid mode: Family/Admin nav hidden, `/family`, `/pricing`, `/profile`, `/admin`, `/welcome` guarded, onboarding skips WhatsApp, `ReconsentBanner` hidden.
 - `AddChildWizard`: set PIN (if none) → name + avatar + birth → consent → create profile → card verification when required. `FamilyChild` settings has "Give them their own login" (claim code, 13+).
 - 403 codes: `parent_unlock_required` (PIN), `parent_profile_required` (switch to parent), `profile_not_allowed` (stale profile → picker).
 - **Leaving a child profile:** the PIN calls (`/family/pin/verify`, `/family/pin/reset`) go out while `X-Profile-Id` is still set, and the backend accepts them on purpose. Every other parent-only call made from kid mode gets `parent_profile_required` — switch to the parent with `switchTo(account.uid)` first.
-- **Stuck in a child profile on your own device** (e.g. testing): delete `localStorage` key `ecalt.activeProfile.<account uid>` and reload to get the picker.
+- **Stuck in a child profile on your own device** (e.g. testing): open a new tab (or delete `sessionStorage` `ecalt.activeProfile.<account uid>`); if a device lock is set, also delete `localStorage` `ecalt.deviceLock.<account uid>`.
 - **Under-13s never get a login or password** — only a profile on the parent's login. `/claim` is 13+ only.
 - Profile users have no email — don't assume `user.email` (the Firebase user is always the parent).
+- **Sign-up intent** (`components/auth/IntentGate.tsx`, phase `'intent'`): after the birth-year gate a new adult (onboarding not done, no `signup_intent`, not a parent) is asked "I'm learning for myself" / "I'm a parent creating a child profile" once. Parent → `/family?add=1&first=1`; after the first profile the wizard sends them to `/profiles`. Never asked inside a child profile or of existing users.
+- **Parent-approved features:** `ActiveProfile.features` (from `GET /family/profiles`) hides nav links (`FEATURE_PAGES` in `ProfileRouting.tsx`) and shows a "turned off" screen for `/explore`, `/marketplace`, `/mind-signature`; quizzes off → `StepNode` shows "Mark as read" instead of the quiz. The API is the authority (403 `feature_disabled`, `disabledFeature(err)` in `api.ts`). `FamilyChild` → Settings has "What {name} can use", the profile edit card and the device-lock switch.
 
 ---
 

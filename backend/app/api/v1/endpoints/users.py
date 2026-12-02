@@ -71,6 +71,10 @@ class UserProfile(BaseModel):
     profile_type: str = "account"
     avatar: Optional[str] = None
     age_group_flag: Optional[str] = None
+    # Family profiles v2: the sign-up answer ('self' | 'parent'; None = not asked yet), and
+    # for a child profile the features its parent allows (None for ordinary accounts).
+    signup_intent: Optional[str] = None
+    features: Optional[dict[str, bool]] = None
     # School students (plans/school-courses): {id, name} and
     # {display_name, grade, classes: [{id, name, grade, subject}]}.
     school: Optional[dict] = None
@@ -386,6 +390,39 @@ def get_me(ctx: tuple = Depends(get_acting_uid)):
             row = cur.fetchone()
     if not row:
         return UserProfile(uid=uid)
+    data = dict(row)
+    if data.get("profile_type") == "profile":
+        from app.services.child_features import features_for
+        try:
+            data["features"] = features_for(uid)
+        except Exception:
+            logger.warning("child features lookup failed uid=%s", uid, exc_info=True)
+    return UserProfile(**data)
+
+
+class IntentRequest(BaseModel):
+    intent: str = Field(..., pattern="^(self|parent)$")
+
+
+@router.patch("/me/intent", response_model=UserProfile,
+              summary="Record whether the adult is learning for themselves or setting up a child")
+def set_signup_intent(body: IntentRequest, uid: str = Depends(get_account_holder)):
+    # Only the account holder answers, never a child profile (get_account_holder
+    # rejects X-Profile-Id), and only adults: minors can't create child profiles.
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT age_group_flag, profile_type FROM users WHERE uid = %s", (uid,))
+            u = cur.fetchone()
+            if not u:
+                raise HTTPException(status_code=404, detail="User not found")
+            if (u.get("age_group_flag") or "adult") != "adult" or u.get("profile_type") != "account":
+                raise HTTPException(status_code=403, detail={
+                    "error": "not_an_adult",
+                    "message": "Only adults can choose how they use ECALT.",
+                })
+            cur.execute("UPDATE users SET signup_intent = %s WHERE uid = %s RETURNING *",
+                        (body.intent, uid))
+            row = cur.fetchone()
     return UserProfile(**dict(row))
 
 

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.models.schemas import ExploreRequest, ExploreResponse, Journey, JourneyStep
 from app.services.ai_service import generate_journey, warm_journey_steps, _build_learning_context
 from app.core.auth import get_active_user
+from app.services.child_features import ensure_feature_allowed
 from app.core.database import get_db
 from app.services.subscription_service import check_budget, record_usage
 from app.services.provider_service import get_config
@@ -75,6 +76,7 @@ async def explore_preview(
     request: ExploreRequest,
     uid: str = Depends(get_active_user),
 ):
+    ensure_feature_allowed(uid, "explore")
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
 
@@ -176,6 +178,7 @@ def explore_confirm(
     background_tasks: BackgroundTasks,
     uid: str = Depends(get_active_user),
 ):
+    ensure_feature_allowed(uid, "explore")
     try:
         with get_db() as conn:
             with conn.cursor() as cur:
@@ -289,6 +292,7 @@ async def explore(
     background_tasks: BackgroundTasks,
     uid: str = Depends(get_active_user),
 ):
+    ensure_feature_allowed(uid, "explore")
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
 

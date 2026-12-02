@@ -12,6 +12,7 @@ frontend consent page requires sign-in; it activates the child but creates no
 link (no dashboard). Deprecate it in Phase 2.
 """
 import asyncio
+import json
 import logging
 from typing import Optional
 
@@ -277,6 +278,7 @@ def list_profiles(uid: Optional[str] = Depends(get_signed_in_uid)):
                 SELECT u.uid, u.display_name, u.avatar, u.age_group_flag AS age_group,
                        u.account_status, u.paused, u.onboarding_done,
                        COALESCE(cs.chat_enabled, true) AS chat_enabled,
+                       cs.features AS stored_features,
                        (cs.verification_tier = 'card'
                         AND COALESCE(cs.verification_status, 'unverified') <> 'verified')
                            AS verification_required
@@ -290,6 +292,10 @@ def list_profiles(uid: Optional[str] = Depends(get_signed_in_uid)):
                 (uid,),
             )
             profiles = [dict(r) for r in cur.fetchall()]
+    from app.services.child_features import effective_features
+    for p in profiles:
+        p["features"] = effective_features(p.get("age_group"), p.pop("stored_features", None),
+                                           p.get("chat_enabled"))
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
     return {
@@ -457,7 +463,7 @@ def list_children(uid: str = Depends(get_parent_session)):
                        u.display_name, u.email, u.account_status, u.age_group_flag,
                        u.profile_type, u.avatar,
                        u.birth_year, u.birth_month, u.paused, u.streak_days,
-                       cs.managed, cs.chat_enabled, cs.content_age_band,
+                       cs.managed, cs.chat_enabled, cs.content_age_band, cs.features,
                        cs.weekly_digest_enabled, cs.transcript_visibility,
                        cs.verification_tier, cs.verification_status, cs.verified_at
                   FROM family_links fl
@@ -473,7 +479,15 @@ def list_children(uid: str = Depends(get_parent_session)):
     def _iso(v):
         return v.isoformat() if hasattr(v, "isoformat") else v
 
-    return {"children": [{k: _iso(v) for k, v in dict(r).items()} for r in rows]}
+    from app.services.child_features import effective_features
+    children = []
+    for r in rows:
+        d = {k: _iso(v) for k, v in dict(r).items()}
+        # The stored jsonb holds only the parent's explicit choices; clients get
+        # the resolved set (age defaults + choices + chat_enabled).
+        d["features"] = effective_features(d.get("age_group_flag"), d.get("features"), d.get("chat_enabled"))
+        children.append(d)
+    return {"children": children}
 
 
 # ── Path B: authenticated approval of a child-initiated consent request ──────
@@ -1078,6 +1092,8 @@ class ChildSettingsPatch(BaseModel):
     content_age_band: Optional[str] = Field(None, pattern="^(kids|teens|adults|all)$")
     transcript_visibility: Optional[str] = Field(None, pattern="^(summaries|full)$")
     weekly_digest_enabled: Optional[bool] = None
+    # Parent-approved features, e.g. {"explore": false}. 'chat' maps to chat_enabled.
+    features: Optional[dict[str, bool]] = None
 
 
 @router.patch("/children/{child_uid}/settings", summary="Update a child's parental controls")
@@ -1090,9 +1106,29 @@ def update_child_settings(child_uid: str, body: ChildSettingsPatch,
             "error": "no_changes", "message": "Nothing to update.",
         })
 
+    feature_changes = fields.pop("features", None)
+    if feature_changes is not None:
+        from app.services.child_features import validate_feature_keys
+        validate_feature_keys(feature_changes)
+        if "chat" in feature_changes:
+            fields["chat_enabled"] = feature_changes.pop("chat")
+        if not feature_changes and not fields and body.paused is None:
+            raise HTTPException(status_code=400, detail={
+                "error": "no_changes", "message": "Nothing to update.",
+            })
+
     paused = fields.pop("paused", None)
     with get_db() as conn:
         with conn.cursor() as cur:
+            if feature_changes:
+                cur.execute(
+                    """
+                    INSERT INTO child_settings (child_uid, features) VALUES (%s, %s::jsonb)
+                    ON CONFLICT (child_uid) DO UPDATE
+                       SET features = child_settings.features || EXCLUDED.features, updated_at = now()
+                    """,
+                    (child_uid, json.dumps(feature_changes)),
+                )
             if paused is not None:
                 cur.execute("UPDATE users SET paused = %s WHERE uid = %s", (paused, child_uid))
             if fields:
@@ -1107,8 +1143,8 @@ def update_child_settings(child_uid: str, body: ChildSettingsPatch,
                 )
             cur.execute(
                 """
-                SELECT u.paused, cs.chat_enabled, cs.content_age_band,
-                       cs.transcript_visibility, cs.weekly_digest_enabled
+                SELECT u.paused, u.age_group_flag, cs.chat_enabled, cs.content_age_band,
+                       cs.transcript_visibility, cs.weekly_digest_enabled, cs.features
                   FROM users u
              LEFT JOIN child_settings cs ON cs.child_uid = u.uid
                  WHERE u.uid = %s
@@ -1118,7 +1154,63 @@ def update_child_settings(child_uid: str, body: ChildSettingsPatch,
             row = cur.fetchone()
     if paused is not None:
         invalidate_status_cache(child_uid)
-    return {"child_uid": child_uid, "settings": dict(row) if row else {}}
+    if "content_age_band" in fields:
+        # Recommendations were filtered for the old band; rebuild them.
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM journey_recommendations WHERE uid = %s", (child_uid,))
+    settings_out = dict(row) if row else {}
+    from app.services.child_features import effective_features
+    settings_out["features"] = effective_features(
+        settings_out.pop("age_group_flag", None), settings_out.get("features"),
+        settings_out.get("chat_enabled"),
+    )
+    return {"child_uid": child_uid, "settings": settings_out}
+
+
+# ── Edit a child profile (name, avatar) ──────────────────────────────────────
+
+# Keep in sync with frontend/src/lib/avatars.ts.
+PROFILE_AVATARS = frozenset({"fox", "owl", "panda", "octopus", "turtle", "rocket", "star", "dino"})
+
+
+class ChildProfilePatch(BaseModel):
+    display_name: Optional[str] = Field(None, min_length=1, max_length=40)
+    avatar: Optional[str] = Field(None, max_length=32)
+
+
+@router.patch("/children/{child_uid}/profile", summary="Rename a child profile or change its avatar")
+def update_child_profile(child_uid: str, body: ChildProfilePatch,
+                         uid: str = Depends(get_parent_session)):
+    verify_parent_of(uid, child_uid)
+    fields = body.model_dump(exclude_none=True)
+    if "display_name" in fields:
+        fields["display_name"] = fields["display_name"].strip()
+        if not fields["display_name"]:
+            raise HTTPException(status_code=400, detail={
+                "error": "invalid_name", "message": "Please enter a name.",
+            })
+    if "avatar" in fields and fields["avatar"] not in PROFILE_AVATARS:
+        raise HTTPException(status_code=400, detail={
+            "error": "invalid_avatar", "message": "Pick one of the avatars on offer.",
+        })
+    if not fields:
+        raise HTTPException(status_code=400, detail={
+            "error": "no_changes", "message": "Nothing to update.",
+        })
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            # Only parent-managed profiles: a teen with their own login owns their name.
+            cur.execute(
+                f"UPDATE users SET {', '.join(f'{k} = %({k})s' for k in fields)} "
+                "WHERE uid = %(uid)s AND profile_type = 'profile' "
+                "RETURNING uid, display_name, avatar",
+                {"uid": child_uid, **fields},
+            )
+            row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    return dict(row)
 
 
 # ── Consent revocation: pause now, delete after a 14-day grace window ─────────

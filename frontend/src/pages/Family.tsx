@@ -103,6 +103,7 @@ export default function Family() {
   const [children, setChildren] = useState<FamilyChild[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [showWizard, setShowWizard] = useState(params.get('add') === '1')
+  const createdRef = useRef(false)
   const [showChangePin, setShowChangePin] = useState(false)
   const [verifyingUid, setVerifyingUid] = useState<string | null>(null)
   const { pinSet, switchTo, refresh: refreshProfiles } = useProfiles()
@@ -399,8 +400,13 @@ export default function Family() {
 
       {showWizard && (
         <AddChildWizard
-          onClose={() => { setShowWizard(false); if (params.get('add')) setParams({}, { replace: true }) }}
-          onCreated={() => { loadChildren(); refreshRole(); refreshProfiles() }}
+          onClose={() => {
+            setShowWizard(false)
+            if (params.get('add')) setParams({}, { replace: true })
+            // First profile of a new parent: show them the "Who's learning?" screen.
+            if (params.get('first') === '1' && createdRef.current) navigate('/profiles', { replace: true })
+          }}
+          onCreated={() => { createdRef.current = true; loadChildren(); refreshRole(); refreshProfiles() }}
         />
       )}
       {showChangePin && <ChangePinModal onClose={() => setShowChangePin(false)} />}

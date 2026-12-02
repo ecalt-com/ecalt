@@ -7,6 +7,7 @@ from app.services.spark_service import consume_spark, generate_spark
 from app.services.subscription_service import check_budget, record_usage, get_user_plan
 from app.services.provider_service import get_config
 from app.core.auth import assert_account_active, get_optional_user
+from app.services.child_features import ensure_feature_allowed
 from app.core.limiter import limiter
 from app.services.content_filter import check_topic_scope, moderate_non_english
 
@@ -30,6 +31,7 @@ async def spark(request: Request, body: SparkRequest, uid: Optional[str] = Depen
     Authenticated users are also gated by their plan token budget.
     Returns `429` when the session limit is reached, `402` when budget is exhausted.
     """
+    ensure_feature_allowed(uid, "spark")
     key = uid or body.session_id
     if not key:
         raise HTTPException(status_code=400, detail="session_id required for unauthenticated requests")

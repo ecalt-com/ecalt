@@ -1354,6 +1354,8 @@ async def _marketplace_popularity_scan() -> None:
                         LEFT JOIN user_progress up ON up.journey_id = j2.id
                         WHERE j2.uid IS NOT NULL AND j2.is_curated = FALSE AND j2.school_id IS NULL
                           AND j2.marketplace_status = 'private'
+                          -- a child profile's journeys are never offered to the public
+                          AND NOT EXISTS (SELECT 1 FROM users cu WHERE cu.uid = j2.uid AND cu.profile_type = 'profile')
                         GROUP BY j2.id
                     ) sub
                     WHERE j.id = sub.id

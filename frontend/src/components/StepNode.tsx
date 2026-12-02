@@ -10,6 +10,7 @@ import StepUpgradePanel from './StepUpgradePanel'
 import VisualLearningObject from './visual/VisualLearningObject'
 import { useStepEngagement } from '../lib/learningEvents'
 import ListenButton from './ListenButton'
+import { useProfiles } from '../lib/ProfileContext'
 
 const typeConfig = {
   concept:   { icon: BookOpen, color: 'text-violet-600 dark:text-violet-400', bg: 'bg-violet-50 border-violet-200 dark:bg-violet-400/10 dark:border-violet-400/20', label: 'Learn' },
@@ -71,6 +72,9 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
   // session never re-quiz, and a step stays mounted through its pass screen.
   const quizRequired = useRef(!step.completed)
   const contentRef = useRef<HTMLDivElement>(null)
+  // A parent can turn quizzes off for a child profile; the step is then marked as read.
+  const { isKidMode, activeProfile } = useProfiles()
+  const quizOff = isKidMode && activeProfile?.features?.quiz === false
   const [quizOptional, setQuizOptional] = useState(false)   // QUIZ_GATE_MODE=optional: 'Mark as read' completes the step
   useEffect(() => { getAppConfig().then(c => setQuizOptional(c.quiz_gate_mode === 'optional')) }, [])
   // Funnel events: opened, scrolled 50%/90%, seconds on screen (not for guests or students).
@@ -166,7 +170,7 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
               <div className="flex items-center gap-2 mb-1">
                 <span className={clsx('text-xs font-medium', config.color)}>{config.label}</span>
                 <span className="text-xs text-slate-400 dark:text-slate-600">· {step.estimated_minutes} min</span>
-                {!step.completed && (
+                {!step.completed && !quizOff && (
                   <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-400/10 text-violet-600 dark:text-violet-400">
                     {quizOptional ? 'Quiz · practice' : 'Quiz · 2/3 to pass'}
                   </span>
@@ -249,13 +253,13 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
                       onRegenerated={setContent}
                     />
                   )}
-                  {!isGuest && quizRequired.current && quizOptional && !step.completed && (
+                  {!isGuest && quizRequired.current && (quizOptional || quizOff) && !step.completed && (
                     <div className="mt-4 flex flex-wrap items-center gap-3" data-testid="mark-as-read">
                       <button onClick={() => onToggle?.(step.id)} className="btn-primary text-sm min-h-[44px]">Mark as read</button>
-                      <span className="text-xs text-slate-500">The quiz below is optional practice. We'll bring this step back for a quick review.</span>
+                      {!quizOff && <span className="text-xs text-slate-500">The quiz below is optional practice. We'll bring this step back for a quick review.</span>}
                     </div>
                   )}
-                  {!isGuest && quizRequired.current && (
+                  {!isGuest && quizRequired.current && !quizOff && (
                     <QuizCard
                       concept={step.title}
                       context={content}

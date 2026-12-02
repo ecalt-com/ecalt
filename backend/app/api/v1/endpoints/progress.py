@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from typing import Optional
 from app.core.config import settings
 from app.core.auth import get_active_user, get_acting_uid
+from app.services.child_features import feature_enabled
 from app.core.database import get_db
 from app.core.school_auth import is_school_student_uid
 from app.services.knowledge_service import credit_step_knowledge
@@ -253,16 +254,24 @@ def mark_step_complete(
     _check_previous_steps_complete(uid, journey_id, step_id, resolved)
     # On a school course the quiz only gates completion when the teacher made it
     # required for the class (SC-503); ordinary journeys always gate (unchanged).
+    quiz_off = False
     if is_school_student_uid(uid):
         from app.services.school_assignment_service import student_quiz_required
         if student_quiz_required(uid, journey_id):
             _check_quiz_passed(uid, journey_id, step_id, resolved)
     else:
-        _check_quiz_passed(uid, journey_id, step_id, resolved)
+        # A parent who turned quizzes off for this profile must not leave the child
+        # unable to finish any step: the quiz gate is skipped and the step counts as read.
+        quiz_off = not feature_enabled(uid, "quiz")
+        if not quiz_off:
+            _check_quiz_passed(uid, journey_id, step_id, resolved)
 
     # 'read' = completed without passing the quiz because the gate is optional (QUIZ_GATE_MODE)
+    # or because quizzes are turned off for this child profile.
     completion_method = "quiz"
-    if settings.QUIZ_GATE_MODE == "optional" and not is_school_student_uid(uid):
+    if quiz_off:
+        completion_method = "read"
+    elif settings.QUIZ_GATE_MODE == "optional" and not is_school_student_uid(uid):
         completion_method = "quiz" if step_quiz_passed(uid, journey_id, step_id) else "read"
 
     with get_db() as conn:

@@ -325,6 +325,15 @@ def get_user_plan(uid: str) -> dict:
                                 AND fl2.created_at <= fl.created_at)
                             <= (SELECT max_seats - 1 FROM plan_configs WHERE plan_id = 'family')
                       LIMIT 1),
+                    -- A parent-managed profile has no subscription of its own and
+                    -- uses the account holder's plan, whatever it is.
+                    (SELECT s.plan_id
+                       FROM family_links fl
+                       JOIN users cu ON cu.uid = fl.child_uid AND cu.profile_type = 'profile'
+                       JOIN subscriptions s ON s.uid = fl.parent_uid
+                        AND s.status IN ('active', 'trialing')
+                      WHERE fl.child_uid = %(uid)s AND fl.status = 'active'
+                      LIMIT 1),
                     'free_trial'
                 )
                 """,
@@ -389,18 +398,68 @@ def get_current_usage(uid: str) -> dict:
     }
 
 
-def count_lifetime_messages(uid: str) -> int:
+def count_lifetime_messages(uid) -> int:
+    """User messages sent by one uid, or by every uid in a list (a family pool)."""
+    uids = [uid] if isinstance(uid, str) else list(uid)
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT COUNT(*) AS n FROM conversation_messages
-                WHERE conversation_id IN (SELECT id FROM conversations WHERE uid = %s)
+                WHERE conversation_id IN (SELECT id FROM conversations WHERE uid = ANY(%s))
                   AND role = 'user'
                 """,
-                (uid,),
+                (uids,),
             )
             return cur.fetchone()["n"]
+
+
+def billing_uid(uid: str) -> str:
+    """The uid whose plan and coupons pay for this one: the account holder for a
+    parent-managed profile (no per-child free trial), otherwise the uid itself."""
+    if not uid or not uid.startswith("prof_"):
+        return uid
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT parent_uid FROM family_links WHERE child_uid = %s AND status = 'active'",
+                    (uid,),
+                )
+                row = cur.fetchone()
+        return row["parent_uid"] if row else uid
+    except Exception:
+        return uid
+
+
+def get_profile_pool(uid: str) -> list[str]:
+    """The account holder plus their parent-managed profiles: one shared budget and
+    one shared free-trial allowance on every plan. Teens with their own login are
+    not included (they have their own plan); [uid] when there are no profiles."""
+    root = billing_uid(uid)
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT fl.child_uid FROM family_links fl
+                      JOIN users u ON u.uid = fl.child_uid AND u.profile_type = 'profile'
+                     WHERE fl.parent_uid = %s AND fl.status = 'active'
+                     ORDER BY fl.created_at
+                    """,
+                    (root,),
+                )
+                kids = [r["child_uid"] for r in cur.fetchall()]
+    except Exception:
+        return [uid]
+    return [root] + kids if kids else [uid]
+
+
+def _budget_members(uid: str, plan: dict) -> list[str]:
+    """Uids whose usage counts against uid's budget."""
+    if plan["plan_id"] == "family":
+        return get_family_member_uids(uid)
+    return get_profile_pool(uid)
 
 
 def get_coupon_extras(uid: str) -> dict:
@@ -440,12 +499,13 @@ def check_budget(uid: str, context: str = "ai") -> tuple[bool, str]:
         return _check_student_budget(uid, context)
 
     plan = get_user_plan(uid)
-    extras = get_coupon_extras(uid)
+    extras = get_coupon_extras(billing_uid(uid))
+    members = _budget_members(uid, plan)
 
     if plan["plan_id"] == "free_trial" and context == "chat":
         base_limit = plan.get("lifetime_message_limit") or 6
         total_limit = base_limit + extras["bonus_messages"]
-        used = count_lifetime_messages(uid)
+        used = count_lifetime_messages(members if len(members) > 1 else uid)
         if used >= total_limit:
             logger.warning(
                 "budget.blocked",
@@ -473,10 +533,8 @@ def check_budget(uid: str, context: str = "ai") -> tuple[bool, str]:
     # Token budget gate (free trial non-chat + all paid plans).
     # Family plans share one budget across parent + linked children.
     spent = None
-    if plan["plan_id"] == "family":
-        members = get_family_member_uids(uid)
-        if len(members) > 1:
-            spent = get_family_spend_cents(members)
+    if len(members) > 1:
+        spent = get_family_spend_cents(members)
     if spent is None:
         spent = get_current_usage(uid)["estimated_cost_cents"]
     base_budget = float(plan.get("token_budget_cents") or 20.0)
@@ -605,7 +663,7 @@ def record_usage(
 
         try:
             plan = get_user_plan(uid)
-            extras = get_coupon_extras(uid)
+            extras = get_coupon_extras(billing_uid(uid))
             base_budget = float(plan.get("token_budget_cents") or 20.0)
             total_budget = base_budget + extras["extra_credits_cents"]
             remaining = total_budget - spent_cents
@@ -684,13 +742,12 @@ def record_image_usage(
 def get_budget_status(uid: str) -> dict:
     """Return full budget picture for a user."""
     plan = get_user_plan(uid)
-    extras = get_coupon_extras(uid)
+    extras = get_coupon_extras(billing_uid(uid))
+    members = _budget_members(uid, plan)
 
     spent = None
-    if plan["plan_id"] == "family":
-        members = get_family_member_uids(uid)
-        if len(members) > 1:
-            spent = get_family_spend_cents(members)
+    if len(members) > 1:
+        spent = get_family_spend_cents(members)
     if spent is None:
         spent = get_current_usage(uid)["estimated_cost_cents"]
     base_budget = float(plan.get("token_budget_cents") or 20.0)
@@ -716,7 +773,7 @@ def get_budget_status(uid: str) -> dict:
     if plan["plan_id"] == "free_trial":
         base_limit = plan.get("lifetime_message_limit") or 6
         total_limit = base_limit + extras["bonus_messages"]
-        used_messages = count_lifetime_messages(uid)
+        used_messages = count_lifetime_messages(members if len(members) > 1 else uid)
         result["lifetime_messages_used"] = used_messages
         result["lifetime_messages_limit"] = total_limit
         result["messages_remaining"] = max(0, total_limit - used_messages)

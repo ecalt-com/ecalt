@@ -27,7 +27,9 @@ def sitemap():
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT id FROM journeys WHERE is_curated = FALSE AND school_id IS NULL "
+                    "SELECT id FROM journeys j2 WHERE is_curated = FALSE AND school_id IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM users cu WHERE cu.uid = j2.uid "
+                    "AND cu.profile_type = 'profile') "
                     "ORDER BY created_at DESC LIMIT 500"
                 )
                 for row in cur.fetchall():

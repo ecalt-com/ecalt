@@ -19,6 +19,7 @@ import ImpersonationBanner from './components/ImpersonationBanner'
 import ReconsentBanner from './components/ReconsentBanner'
 import ErrorBoundary from './components/ErrorBoundary'
 import BirthYearGate from './components/auth/BirthYearGate'
+import IntentGate from './components/auth/IntentGate'
 import Under13Block from './components/auth/Under13Block'
 import ParentalConsentForm, { ConsentSentScreen } from './components/auth/ParentalConsentForm'
 
@@ -74,7 +75,7 @@ function PageSkeleton() {
 }
 
 function AppShell() {
-  const { needsOnboarding, postSignInPhase, parentEmail, completeBirthYear, markConsentSent, dismissPostSignIn } = useAuth()
+  const { needsOnboarding, postSignInPhase, parentEmail, completeBirthYear, completeIntent, markConsentSent, dismissPostSignIn } = useAuth()
   const { pathname } = useLocation()
   // The consent pages are parent-facing and often opened on the child's
   // device, where the child's session is active — the child's pending-consent
@@ -154,6 +155,9 @@ function AppShell() {
       {/* Post-sign-in compliance gates — rendered in order of priority */}
       {postSignInPhase === 'birth_year' && (
         <BirthYearGate onSubmit={completeBirthYear} />
+      )}
+      {postSignInPhase === 'intent' && (
+        <IntentGate onChoose={completeIntent} />
       )}
       {postSignInPhase === 'under_13' && (
         <Under13Block onDismiss={dismissPostSignIn} />

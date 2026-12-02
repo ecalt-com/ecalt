@@ -13,13 +13,14 @@ import { firebaseAuth, googleProvider, microsoftProvider } from './firebase'
 import { setStudentSession } from './telemetryPrivacy'
 import { setOfflineScope } from './offline'
 import { unregisterServiceWorkers } from './pwa'
-import { clearParentUnlock, setAccount as setProfileAccount } from './profileStore'
+import { clearActiveProfileChoice, clearParentUnlock, isKidMode as storeIsKidMode, setAccount as setProfileAccount } from './profileStore'
+import { setSignupIntent } from './api'
 
 // /claim is where a teen attaches their own Google login to an existing family
 // profile — the new-account sign-up gates (birth year etc.) must not run there.
 const onClaimPage = () => window.location.pathname.startsWith('/claim')
 
-export type PostSignInPhase = 'none' | 'birth_year' | 'under_13' | 'consent_pending' | 'consent_sent'
+export type PostSignInPhase = 'none' | 'birth_year' | 'under_13' | 'consent_pending' | 'consent_sent' | 'intent'
 export type UserRole = 'learner' | 'parent'
 // 'school_student' accounts are created by their school (backend/plans/school-courses):
 // no birth-year, consent or onboarding gates.
@@ -50,6 +51,8 @@ interface AuthContextValue {
   submitParentalConsent: (parentEmail: string) => Promise<void>
   markConsentSent: (email: string) => void
   dismissPostSignIn: () => void
+  // Answer "learning for myself" / "I'm a parent" (family profiles v2).
+  completeIntent: (intent: 'self' | 'parent') => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -71,6 +74,7 @@ const AuthContext = createContext<AuthContextValue>({
   submitParentalConsent: async () => {},
   markConsentSent: () => {},
   dismissPostSignIn: () => {},
+  completeIntent: async () => {},
 })
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -99,6 +103,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (profile.birth_year != null) setPendingBirthYear(profile.birth_year)
     if (profile.birth_month != null) setPendingBirthMonth(profile.birth_month)
     setPostSignInPhase('consent_pending')
+  }
+
+  // A new adult who hasn't finished onboarding is asked once whether they're
+  // learning for themselves or setting up a child. Existing users (onboarding
+  // done) and anyone already running a family are never asked.
+  const needsIntent = (p: {
+    account_kind?: string; signup_intent?: string | null; role?: string
+    age_group_flag?: string | null; onboarding_done?: boolean
+  }) =>
+    (p.account_kind ?? 'account') === 'account' && p.signup_intent == null && p.role !== 'parent'
+    && (p.age_group_flag ?? 'adult') === 'adult' && p.onboarding_done === false
+
+  // Everything after the compliance gates: the intent question, then interests
+  // onboarding. Never inside a child's profile, where the account's own
+  // onboarding must not pop up in front of the child.
+  const finishGates = (p: Parameters<typeof needsIntent>[0]) => {
+    if (needsIntent(p) && !storeIsKidMode()) {
+      setPostSignInPhase('intent')
+    } else {
+      setPostSignInPhase('none')
+      if (p.onboarding_done === false && !storeIsKidMode()) setNeedsOnboarding(true)
+    }
   }
 
   useEffect(() => {
@@ -145,8 +171,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setPostSignInPhase('birth_year')
             } else if (profile.account_status === 'parental_consent_pending') {
               enterConsentPending(profile)
-            } else if (profile.onboarding_done === false) {
-              setNeedsOnboarding(true)
+            } else {
+              finishGates(profile)
             }
           }
         } catch { /* non-critical */ }
@@ -205,9 +231,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           enterConsentPending(profile)
           return
         }
-        if (profile.onboarding_done === false) {
-          setNeedsOnboarding(true)
-        }
+        finishGates(profile)
       }
     } catch { /* non-critical */ }
   }
@@ -271,12 +295,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setPostSignInPhase('consent_pending')
           return
         }
-        setPostSignInPhase('none')
-        if (profile.onboarding_done === false) {
-          setNeedsOnboarding(true)
-        }
+        finishGates(profile)
       }
     } catch { /* non-critical */ }
+  }
+
+  const completeIntent = async (intent: 'self' | 'parent') => {
+    const u = userRef.current
+    try {
+      const token = u ? await u.getIdToken() : null
+      if (token) await setSignupIntent(intent, token)
+    } catch { /* never trap someone on this question; it is asked again next time */ }
+    setPostSignInPhase('none')
+    // A parent's own interests are asked when they first open their own profile.
+    if (intent === 'self') setNeedsOnboarding(true)
   }
 
   const submitParentalConsent = async (email: string) => {
@@ -324,6 +356,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     clearParentUnlock()
+    // The next sign-in on this device starts at the "Who's learning?" picker.
+    clearActiveProfileChoice()
     await firebaseSignOut(firebaseAuth)
     setNeedsOnboarding(false)
     setPostSignInPhase('none')
@@ -369,7 +403,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider value={{
       user, loading, needsOnboarding, postSignInPhase, parentEmail, role, accountKind,
       signIn, signInWithClassToken, signOut, getToken, refreshRole,
-      dismissOnboarding, requireOnboarding, completeBirthYear, submitParentalConsent, markConsentSent, dismissPostSignIn,
+      dismissOnboarding, requireOnboarding, completeBirthYear, submitParentalConsent, markConsentSent, dismissPostSignIn, completeIntent,
     }}>
       {children}
     </AuthContext.Provider>

@@ -25,6 +25,14 @@ export function apiErrorCode(err: unknown): string | null {
   return null
 }
 
+// True when the parent turned a feature off for this profile (403 feature_disabled);
+// the feature name is in detail.feature.
+export function disabledFeature(err: unknown): string | null {
+  if (apiErrorCode(err) !== 'feature_disabled') return null
+  const detail = (err as ApiError).detail as { feature?: string }
+  return detail.feature ?? 'feature'
+}
+
 // Headers every authenticated call needs: the Firebase token, plus the admin
 // impersonation session, the active family profile (X-Profile-Id) and a
 // parent PIN unlock when present. Use this for raw fetch() calls too —
@@ -260,7 +268,13 @@ export interface UserProfile {
   managed?: boolean
   paused?: boolean
   preferred_language?: string
+  // Family profiles v2: the sign-up answer (null = not asked yet).
+  signup_intent?: 'self' | 'parent' | null
 }
+
+// Records whether an adult is learning for themselves or setting up a child.
+export const setSignupIntent = (intent: 'self' | 'parent', token: string): Promise<UserProfile> =>
+  request('/api/v1/users/me/intent', { method: 'PATCH', body: JSON.stringify({ intent }) }, token)
 
 // ── Notification preferences ──────────────────────────────────────────────────
 

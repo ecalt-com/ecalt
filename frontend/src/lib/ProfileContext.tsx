@@ -1,10 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { isStudentUid, useAuth } from './AuthContext'
 import { getUserProfile } from './api'
-import { getProfiles, type PickerAccount, type PickerProfile } from './familyApi'
+import { getProfiles, type ChildFeatures, type PickerAccount, type PickerProfile } from './familyApi'
 import {
+  getDeviceLock,
+  getLastProfile,
   getParentUnlock,
   getStoredProfileChoice,
+  setDeviceLock as storeSetDeviceLock,
   isKidMode as storeIsKidMode,
   registerPinPrompt,
   setActiveProfile,
@@ -21,6 +24,8 @@ export interface ActiveProfile {
   photo_url: string | null
   isChild: boolean
   age_group: PickerProfile['age_group']
+  // What the parent allows in this profile; null for the account itself.
+  features: ChildFeatures | null
 }
 
 interface ProfileContextValue {
@@ -30,8 +35,14 @@ interface ProfileContextValue {
   pinSet: boolean
   activeProfile: ActiveProfile | null
   isKidMode: boolean
-  // Has child profiles but this device hasn't picked one yet → show the picker.
+  // Has child profiles but this launch hasn't picked one yet → show the picker.
   needsPicker: boolean
+  // The profile used last on this device (highlighted in the picker).
+  lastProfileUid: string | null
+  // The child this device is pinned to ("keep this device on Emma"), if any.
+  deviceLockUid: string | null
+  // Pin or release this device; needs the parent PIN. Resolves false if cancelled.
+  setDeviceLock: (uid: string | null) => Promise<boolean>
   refresh: () => Promise<void>
   // Resolves false if a required PIN was cancelled.
   switchTo: (uid: string) => Promise<boolean>
@@ -48,6 +59,9 @@ const ProfileContext = createContext<ProfileContextValue>({
   activeProfile: null,
   isKidMode: false,
   needsPicker: false,
+  lastProfileUid: null,
+  deviceLockUid: null,
+  setDeviceLock: async () => false,
   refresh: async () => {},
   switchTo: async () => false,
   ensureParentUnlock: async () => false,
@@ -61,6 +75,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
   const [profiles, setProfiles] = useState<PickerProfile[]>([])
   const [pinSet, setPinSet] = useState(false)
   const [choice, setChoice] = useState<string | null>(null)
+  const [lockUid, setLockUid] = useState<string | null>(null)
   const [prompt, setPrompt] = useState<{ reason?: string } | null>(null)
   const pending = useRef<{ promise: Promise<boolean>; resolve: (ok: boolean) => void } | null>(null)
 
@@ -100,6 +115,10 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         setActiveProfile(null)
         stored = null
       }
+      // A device lock on a profile that's gone must not trap the device on it.
+      const lock = getDeviceLock()
+      if (lock && !data.profiles.some(p => p.uid === lock)) storeSetDeviceLock(null)
+      setLockUid(getDeviceLock())
       // A parent who just unlocked (e.g. created their first profile) is
       // already the active profile — don't bounce them to the picker.
       if (!stored && data.profiles.length > 0 && getParentUnlock()) {
@@ -158,6 +177,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         photo_url: null,
         isChild: true,
         age_group: activeChild.age_group,
+        features: activeChild.features ?? null,
       }
     : account
       ? {
@@ -167,6 +187,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
           photo_url: account.photo_url,
           isChild: false,
           age_group: 'adult',
+          features: null,
         }
       : null
 
@@ -194,6 +215,15 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     return true
   }, [account, profiles.length, choice, ensureParentUnlock])
 
+  const setDeviceLock = useCallback(async (uid: string | null): Promise<boolean> => {
+    if (!(await ensureParentUnlock(
+      uid ? 'Enter your parent PIN to keep this device on one profile.' : 'Enter your parent PIN to unlock this device.',
+    ))) return false
+    storeSetDeviceLock(uid)
+    setLockUid(uid)
+    return true
+  }, [ensureParentUnlock])
+
   const value: ProfileContextValue = {
     loaded,
     account,
@@ -202,6 +232,9 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     activeProfile,
     isKidMode: kidMode,
     needsPicker: loaded && profiles.length > 0 && choice === null,
+    lastProfileUid: loaded ? getLastProfile() : null,
+    deviceLockUid: lockUid,
+    setDeviceLock,
     refresh,
     switchTo,
     ensureParentUnlock,
