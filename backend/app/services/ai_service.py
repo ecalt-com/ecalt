@@ -703,7 +703,10 @@ async def generate_journey(
                 interaction_type="journey",
                 system=system,
                 user_content=user_content,
-                max_tokens=3000,
+                # Retry with a much larger budget: a first attempt with no JSON is almost
+                # always reasoning tokens eating the whole completion allowance.
+                max_tokens=3000 if attempt == 0 else 8000,
+                reasoning_effort="low",
             )
         in_tok += i_tok
         out_tok += o_tok
