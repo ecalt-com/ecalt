@@ -12,7 +12,7 @@ from app.services import visual_registry_service
 
 router = APIRouter()
 
-_SCOPE_PREFIXES = ("track:", "tier:", "provider:")
+_SCOPE_PREFIXES = ("track:", "tier:", "provider:", "publisher:")
 
 
 class ConfigUpdate(BaseModel):
@@ -211,3 +211,102 @@ def get_atoms(topic_key: str, _uid: str = Depends(get_admin_user)):
     from app.services import eve_atoms_service as atoms
     _check_topic_key(topic_key)
     return {"topic_key": topic_key, "atoms": atoms.list_atoms(topic_key)}
+
+
+# ── Phase 6: Track B (reach content) ──────────────────────────────────────────
+
+class PackDecision(BaseModel):
+    decision: str = Field(..., pattern=r"^(approved|rejected)$")
+    platforms: Optional[list[str]] = None
+    note: Optional[str] = Field(None, max_length=500)
+
+
+class CalendarEvent(BaseModel):
+    key: str = Field(..., pattern=r"^[a-z0-9][a-z0-9_.-]{1,59}$")
+    title: str = Field(..., min_length=3, max_length=200)
+    summary: str = Field("", max_length=1000)
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class PlatformSpecUpdate(BaseModel):
+    max_chars: int = Field(..., ge=100, le=5000)
+    max_hashtags: int = Field(3, ge=0, le=10)
+    allows_links: bool = True
+    ai_label: str = Field("Made with AI assistance", min_length=3, max_length=80)
+    enabled: bool = True
+
+
+def _track_b():
+    from app.services import eve_track_b_service
+    return eve_track_b_service
+
+
+@router.get("/track-b/trends")
+def get_trends(status: Optional[str] = None, limit: int = 100, _uid: str = Depends(get_admin_user)):
+    return {"trends": _track_b().list_trends(status, max(1, min(limit, 500)))}
+
+
+@router.post("/track-b/calendar")
+def post_calendar_event(body: CalendarEvent, _uid: str = Depends(get_admin_user)):
+    from datetime import date as _date
+
+    from app.services import eve_trend_sources
+    eve_trend_sources.add_calendar_event(body.key, body.title, body.summary, _date.fromisoformat(body.date))
+    return {"ok": True, "key": body.key}
+
+
+@router.post("/track-b/run")
+async def post_track_b_run(ingest: bool = True, _uid: str = Depends(get_admin_user)):
+    """Run the daily pipeline now: packs are generated, nothing is posted."""
+    tb = _track_b()
+    if not tb.enabled():
+        raise HTTPException(status_code=409, detail={"error": "feature_off", "message": "EVE_TRACK_B_ENABLED is off"})
+    return await tb.run_pipeline(ingest=ingest)
+
+
+@router.get("/track-b/packs")
+def get_packs(status: Optional[str] = None, limit: int = 50, _uid: str = Depends(get_admin_user)):
+    return {"packs": _track_b().list_packs(status, max(1, min(limit, 200)))}
+
+
+@router.post("/track-b/packs/{pack_id}/decision")
+def post_pack_decision(pack_id: str, body: PackDecision, uid: str = Depends(get_admin_user)):
+    tb = _track_b()
+    try:
+        return tb.decide(pack_id, uid, body.decision, body.platforms, body.note)
+    except tb.ApprovalError as e:
+        raise HTTPException(status_code=409, detail={"error": "decision_refused", "message": str(e)})
+
+
+@router.post("/track-b/packs/{pack_id}/publish")
+async def post_pack_publish(pack_id: str, _uid: str = Depends(get_admin_user)):
+    """Publish an approved pack now (same guard as the scheduler: dry-run outside production)."""
+    from app.services import eve_publisher_service
+    return await eve_publisher_service.publish_pack(pack_id)
+
+
+@router.get("/track-b/publisher")
+def get_publisher_status(_uid: str = Depends(get_admin_user)):
+    from app.services import eve_publisher_service as pub
+    return {"platforms": {p: dict(zip(("action", "reason"), pub.guard(p))) for p in pub.PUBLISHERS}}
+
+
+@router.get("/track-b/platform-specs")
+def get_platform_specs(_uid: str = Depends(get_admin_user)):
+    return {"specs": _track_b().platform_specs()}
+
+
+@router.put("/track-b/platform-specs/{platform}")
+def put_platform_spec(platform: str, body: PlatformSpecUpdate, _uid: str = Depends(get_admin_user)):
+    from app.core.database import get_db
+    tb = _track_b()
+    if platform not in tb.PLATFORMS:
+        raise HTTPException(status_code=404, detail={"error": "unknown_platform", "message": f"One of {tb.PLATFORMS}"})
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE platform_specs SET max_chars = %s, max_hashtags = %s, allows_links = %s, ai_label = %s, "
+                "enabled = %s, updated_at = now() WHERE platform = %s",
+                (body.max_chars, body.max_hashtags, body.allows_links, body.ai_label, body.enabled, platform),
+            )
+    return {"platform": platform, **body.model_dump()}

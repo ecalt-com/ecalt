@@ -1462,6 +1462,35 @@ async def _eve_freshness_refresh() -> None:
         logger.error("eve_freshness_refresh failed: %s", e)
 
 
+async def _eve_track_b_pipeline() -> None:
+    """EVE Phase 6: daily trend ingestion and pack generation. Posts nothing:
+    packs wait for an admin's approval."""
+    try:
+        from app.core.config import settings
+        if not settings.EVE_TRACK_B_ENABLED:
+            return
+        from app.services.eve_track_b_service import run_pipeline
+        summary = await run_pipeline()
+        logger.info("eve_track_b_pipeline: %s", {k: v for k, v in summary.items() if k != "packs"})
+    except Exception as e:
+        logger.error("eve_track_b_pipeline failed: %s", e)
+
+
+async def _eve_track_b_publish() -> None:
+    """EVE Phase 6: expire unapproved packs; publish approved ones (dry-run
+    unless production, EVE_TRACK_B_DRY_RUN off and the platform enabled)."""
+    try:
+        from app.core.config import settings
+        if not settings.EVE_TRACK_B_ENABLED:
+            return
+        from app.services.eve_publisher_service import publish_due
+        result = await publish_due()
+        if result.get("expired") or result.get("published"):
+            logger.info("eve_track_b_publish: %s", result)
+    except Exception as e:
+        logger.error("eve_track_b_publish failed: %s", e)
+
+
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
 def setup_scheduler() -> AsyncIOScheduler:
@@ -1495,6 +1524,8 @@ def setup_scheduler() -> AsyncIOScheduler:
         (_eve_qa_sampling,             "cron", {"day_of_week": "mon",
                                               "hour": 5, "minute": 15},   "eve_qa_sampling"),
         (_eve_freshness_refresh,       "cron", {"hour": 2, "minute": 40},  "eve_freshness_refresh"),
+        (_eve_track_b_pipeline,        "cron", {"hour": 6, "minute": 30},  "eve_track_b_pipeline"),
+        (_eve_track_b_publish,         "cron", {"minute": "*/15"},         "eve_track_b_publish"),
     ]
     for func, trigger, kwargs, job_id in jobs:
         scheduler.add_job(func, trigger, id=job_id, replace_existing=True, **kwargs)

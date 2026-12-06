@@ -110,6 +110,20 @@ class Settings(BaseSettings):
     # EVE Phase 5 atoms (analogies, misconceptions, question pool), pilot
     # topics only. Needs migration 030.
     EVE_ATOMS_ENABLED: bool = False
+    # EVE Phase 6 Track B (reach content). Off: no trend ingestion, no packs.
+    # Posting additionally needs ENVIRONMENT=production, EVE_TRACK_B_DRY_RUN=false,
+    # the platform in EVE_TRACK_B_PLATFORMS and its credentials. Needs migration 031.
+    EVE_TRACK_B_ENABLED: bool = False
+    EVE_TRACK_B_DRY_RUN: bool = True
+    EVE_TRACK_B_PLATFORMS: str = ""          # e.g. "telegram,linkedin,facebook"
+    EVE_TRACK_B_REGION: str = "IN"           # YouTube trending region
+    YOUTUBE_API_KEY: str = ""
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_CHANNEL_ID: str = ""            # @channelname or -100... id
+    LINKEDIN_ACCESS_TOKEN: str = ""
+    LINKEDIN_ORG_URN: str = ""               # urn:li:organization:123
+    FACEBOOK_PAGE_ID: str = ""
+    FACEBOOK_PAGE_TOKEN: str = ""
 
     # Schools (plans/school-courses). Off: every /schools, /school-invites,
     # /school-login and /admin/schools route returns 404. Turning it on creates nothing — schools

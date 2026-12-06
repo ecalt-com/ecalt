@@ -111,3 +111,13 @@ New tab in the admin EVE area (admin auth, existing admin API client). No learne
 | Atoms | `POST /admin/eve/atoms` `{topic_key, concept_key, level, lang}`; `GET /admin/eve/atoms?topic_key=` | Generate form (pilot topics only; 409 `atoms_unavailable` with a message otherwise) and a list. Render the payload: analogies, misconceptions (belief → correction), questions with the right option marked |
 
 E2E (dark mode, dev): create a topic with one Wikipedia source, run now, see facts listed and a report row; mark it pilot and generate atoms for one concept.
+
+## Phase 6 — Track B approval page
+
+Admin area, new "Reach content" tab.
+- **Packs** (`GET /api/v1/admin/eve/track-b/packs?status=pending_approval`): card per pack with trend title/source/score breakdown, brief (angle, hook, key facts with source links), each platform's `final` text as it will post, image with attribution, sensitivity badge ("needs 2 approvers"), expiry countdown, approvals so far, receipts (status, link, last error).
+- **Decide** (`POST .../packs/{id}/decision` `{decision, platforms[], note}`): Approve with platform checkboxes, Reject with a note. 409 `decision_refused` messages: already decided, expired, rejected.
+- **Publish now** (`POST .../packs/{id}/publish`) for approved packs; show the receipts returned.
+- **Publisher status** (`GET .../track-b/publisher`): per platform, `post` or why not (shows "not production", "dry run", "credentials not configured").
+- **Trends** (`GET .../track-b/trends`), **Calendar** form (`POST .../track-b/calendar` `{key, title, summary, date}`), **Run now** (`POST .../track-b/run`), **Platform specs** editor (`PUT .../track-b/platform-specs/{platform}`).
+E2E (dark mode, dev): run now (dry run), approve a pack, publish, see `dry_run` receipts.

@@ -541,6 +541,8 @@ DEFAULT_CONFIG: dict[str, dict] = {
     "visual_embedding":     {"provider": "openai", "model": "text-embedding-3-small"},
     "eve_freshness":        {"provider": "openai", "model": "gpt-6-luna"},
     "eve_atoms":            {"provider": "openai", "model": "gpt-6-luna"},
+    "eve_trend_brief":      {"provider": "openai", "model": "gpt-6-luna"},
+    "eve_pack":             {"provider": "openai", "model": "gpt-6-luna"},
     # School course builder (M4)
     "school_course_outline":      {"provider": "openai", "model": "gpt-6-luna"},
     "school_step_content":        {"provider": "openai", "model": "gpt-6-luna"},

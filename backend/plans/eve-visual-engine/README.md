@@ -2,7 +2,7 @@
 
 **Source:** `ECALT Visual Engine (EVE) — CTO Blueprint v1.0.pdf` (4 Dec 2026, sections 0–12 only; the PDF ends at 12.6, so the blueprint's Section 15 build order and Phase 0 definitions are missing).
 **Compared against:** this repo as of 2026-12-06 (FastAPI + Supabase Postgres + Railway; Vite/React frontend on Vercel).
-**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–5 implemented on `feature/dev` behind default-off flags (Phase 4 backend only); migrations 027–030 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
+**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–6 implemented on `feature/dev` behind default-off flags (Phase 4 backend only); migrations 027–031 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
 
 | Phase | Status |
 |---|---|
@@ -12,7 +12,8 @@
 | 3 Track A routing upgrade | Pushed, flags `EVE_ROUTING_ENABLED` / `EVE_OWN_ASSET_SEARCH_ENABLED` off, migration 029 pending |
 | 4 Template catalogue and motion | Backend implemented, flag `EVE_TEMPLATES_V2_ENABLED` off until the frontend renderers ship (no migration) |
 | 5 Freshness layer and atoms | Pushed, flags `EVE_FRESHNESS_ENABLED` / `EVE_ATOMS_ENABLED` off, migration 030 pending |
-| 3–8 | Not started |
+| 6 Track B MVP | Pushed, flag `EVE_TRACK_B_ENABLED` off, dry-run by default, migration 031 pending |
+| 7–8 | Not started |
 
 ---
 
@@ -262,6 +263,17 @@ Each phase has acceptance tests. Do not start a phase before the previous gate p
 - Approval: admin page first (D5), then Telegram quick-approve. Expiry with no silent publish; two-person rule for medium sensitivity.
 - Publisher Hub interface with Telegram first; LinkedIn and Facebook after app approval. Idempotency per `pack+platform+variant`, partial success, DLQ, per-platform kill switch, default off in non-prod.
 - **Acceptance:** dry-run mode produces packs and approvals with nothing posted; all hard-drop topics blocked in tests; publisher cannot run when `ENV != prod`.
+
+**Phase 6 as built (2026-12-06):**
+- `../migrations/031_eve_track_b.sql`: `trend_items`, `platform_specs` (Telegram 1024 caption, LinkedIn 3000, Facebook 2000), `content_packs`, `pack_approvals`, `publish_receipts` (unique pack+platform+variant); knobs `track_b_packs_per_day` 2, `track_b_pack_ttl_hours` 36, `track_b_min_score` 40, `track_b_topic_cooldown_days` 7, `track_b_max_attempts` 3.
+- `app/services/eve_trend_sources.py`: Wikipedia top-viewed (pageviews API, evergreen pages skipped), NASA and ESA RSS, YouTube mostPopular Education (only with `YOUTUBE_API_KEY`), admin-entered exam calendar. Minimum interval per source; no scraping.
+- `app/services/eve_track_b_service.py`: deterministic hard-drop list (politics, religion, tragedy, crime, adult, drugs, gossip, minors, gambling) on the trend and again on the generated brief; medium-sensitivity list → two approvers. Token-Jaccard clustering; rubric score 0–100 (popularity 35, authority 15, curriculum fit 30, recency 10, corroboration 10); link to a published, public, non-kids marketplace journey, else `/explore?q=`; UTM deep links per platform. Selection: score ≥ minimum, cluster cooldown, one per category per day. TrendBrief (audience forced to adults; every number in a key fact must be in the source text, one retry), platform variants within limits (link, hashtags and AI label added in code; a link inside the text is refused), QA safety gate on all text, optional licensed Commons image through retrieval + safety + vision gates (adult profile, spend on track B). Track B budget checked before each pack.
+- Approval (D5): admin endpoints; any rejection rejects; medium needs two distinct approvers; expired packs are never published.
+- `app/services/eve_publisher_service.py`: Telegram (Bot API, photo caption or message), LinkedIn (Posts API, article link), Facebook (Page photos or feed). `guard`: posts only with ENVIRONMENT=production, Track B on, dry-run off, platform in `EVE_TRACK_B_PLATFORMS`, no kill switch (`eve`, `track:B`, `publisher:<platform>`, fail closed) and credentials set; otherwise the receipt says `dry_run` or `skipped` and nothing leaves. Idempotent receipts, partial success, retry on 429/5xx, dead-letter after 3 attempts.
+- Scheduler (prod only): `eve_track_b_pipeline` 06:30, `eve_track_b_publish` every 15 min (also expires packs).
+- Admin API (UI in `frontend-changes.md`): `GET /admin/eve/track-b/trends`, `POST /track-b/calendar`, `POST /track-b/run`, `GET /track-b/packs`, `POST /track-b/packs/{id}/decision`, `POST /track-b/packs/{id}/publish`, `GET /track-b/publisher` (what each platform would do and why), `GET|PUT /track-b/platform-specs/{platform}`.
+- Tests: `tests/unit/test_eve_track_b.py` (61: every hard-drop category, scoring, selection, grounding, variants, sources, guard in every non-prod environment, kill switches), `tests/integration/eve/test_eve_track_b_db.py` (real Postgres: dry-run end to end makes one pack from two Artemis items, drops election/deaths/murder, approval, every receipt `dry_run` with no adapter called; two-person rule; rejection and expiry; in production telegram posted once only across three runs, facebook dead-lettered after 3 failures, pack `partial`; kill switch).
+- **Not done:** no live run against the trend sources and models yet; LinkedIn and Facebook need app review and tokens; Telegram quick-approve deferred (D5). **To turn on:** apply 031, `EVE_TRACK_B_ENABLED=true` (dry-run stays on), review packs in the admin API for a week before setting `EVE_TRACK_B_DRY_RUN=false` and `EVE_TRACK_B_PLATFORMS=telegram` in production.
 
 ### Phase 7 — Learning loops and gate promotion
 - Analytics tables (platform insights, UTM web events, cost per sign-up), weekly report to the approver.

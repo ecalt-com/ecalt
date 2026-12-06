@@ -196,13 +196,14 @@ Look at the image and compare it with the brief. Reply with JSON only:
  "notes": short string}"""
 
 
-async def vision_gate(kind: Kind, image_url: str, brief: str, audience: str, cfg: dict, minor: bool = True) -> GateResult:
+async def vision_gate(kind: Kind, image_url: str, brief: str, audience: str, cfg: dict, minor: bool = True,
+                      track: str = "A") -> GateResult:
     from app.services.provider_service import complete_vision
 
     user = f"BRIEF: {brief}\nAUDIENCE: {audience}\nIMAGE SOURCE: {'AI-generated' if kind == 'generated' else 'licensed photo/illustration'}"
     try:
         raw, in_tok, out_tok = await complete_vision("visual_qa", _VISION_SYSTEM, user, image_url, max_tokens=300)
-        await governor.record_text_spend("A", "visual_qa", in_tok, out_tok, tier="qa")
+        await governor.record_text_spend(track, "visual_qa", in_tok, out_tok, tier="qa")
         data = _loads_json(raw)
         alignment = float(data.get("alignment", 0))
     except Exception as e:

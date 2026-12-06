@@ -61,6 +61,12 @@ DEFAULT_BUDGET_CONFIG: dict[str, float] = {
     # Freshness and atoms (Phase 5, migration 030)
     "freshness_max_sources_per_run": 50.0,
     "atoms_est_cents_per_concept": 0.5,
+    # Track B (Phase 6, migration 031)
+    "track_b_packs_per_day": 2.0,
+    "track_b_pack_ttl_hours": 36.0,
+    "track_b_min_score": 40.0,
+    "track_b_topic_cooldown_days": 7.0,
+    "track_b_max_attempts": 3.0,
 }
 
 _CONFIG_TTL = 300.0
