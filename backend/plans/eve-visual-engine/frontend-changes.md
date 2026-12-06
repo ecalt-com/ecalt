@@ -121,3 +121,10 @@ Admin area, new "Reach content" tab.
 - **Publisher status** (`GET .../track-b/publisher`): per platform, `post` or why not (shows "not production", "dry run", "credentials not configured").
 - **Trends** (`GET .../track-b/trends`), **Calendar** form (`POST .../track-b/calendar` `{key, title, summary, date}`), **Run now** (`POST .../track-b/run`), **Platform specs** editor (`PUT .../track-b/platform-specs/{platform}`).
 E2E (dark mode, dev): run now (dry run), approve a pack, publish, see `dry_run` receipts.
+
+## Bug found while recording (7 December): a wide visual slides under the AI Tutor
+
+- **Where:** `pages/Journey.tsx`, desktop layout (`lg` and up). The lesson column and the sticky AI Tutor panel (`w-80 xl:w-96 shrink-0`) are flex siblings.
+- **What happens:** a `process_flow` visual whose step chips don't wrap (5+ chips) is wider than the column. The column has no `min-w-0`, so the flex item grows to fit it, and the lesson text and the diagram run underneath the tutor panel. At 1280 px wide the right half of the diagram is hidden. Seen in `frontend/e2e/eve-learner-walkthrough.public.spec.ts` on a volcano journey ("The Bubbles That Push Back").
+- **Fix:** add `min-w-0` (with `flex-1`) to the lesson column in `Journey.tsx`. `ProcessFlowRenderer` deliberately doesn't wrap (`w-max`, see its comment) and relies on `VisualCard`'s `overflow-x-auto`, but that only works when every flex ancestor can shrink. Still happens at 1600 px with a 7-step flow. Below `lg` (tutor hidden, 1000 px) it is worse: the lesson text and the diagram run off the right edge of the page. So a long flow is cut off at every width; fix before relying on long process flows.
+- **Check:** with the fix, the learner walkthrough at 1280 px shows the whole diagram beside the tutor. Also check the 375 px layout.
