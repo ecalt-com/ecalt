@@ -81,10 +81,11 @@ def required_verification_tier(country: Optional[str], age: int) -> str:
     - 'id':         third-party ID/age verification — reserved for Phase 2+
                     providers (Privo/Yoti/k-ID); never returned yet.
     """
+    from app.core.config import settings
+    if not settings.CARD_VERIFICATION_REQUIRED:
+        return "email_plus"  # testing mode: no Stripe step for anyone
     if is_hard_blocked(age):
         return "card"
     if country and country.strip().upper() == "IN":
-        from app.core.config import settings
-        if settings.INDIA_MINORS_REQUIRE_CARD:
-            return "card"
+        return "card"
     return "email_plus"
