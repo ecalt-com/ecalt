@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     # EVE QA gates (Phase 2). Off: no QA calls and no serving gate; visuals
     # behave exactly as before. Needs migration 028_eve_qa.sql.
     EVE_QA_ENABLED: bool = False
+    # EVE Phase 3 routing (plans/eve-visual-engine): brief dedup and in-flight
+    # claims, learner T2 quotas. Needs migration 029.
+    EVE_ROUTING_ENABLED: bool = False
+    # Reuse our own images by brief similarity. Needs 029 with pgvector.
+    EVE_OWN_ASSET_SEARCH_ENABLED: bool = False
 
     # Schools (plans/school-courses). Off: every /schools, /school-invites,
     # /school-login and /admin/schools route returns 404. Turning it on creates nothing — schools

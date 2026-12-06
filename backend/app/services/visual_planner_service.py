@@ -35,7 +35,9 @@ logger = logging.getLogger(__name__)
 # is decorative unless it's a diagram-replaceable mechanism." Added an
 # explicit appearance category so this kind of content routes toward
 # retrieved_image instead of being skipped.
-PLANNER_PROMPT_VERSION = 4
+# v5: EVE Phase 3 brief fields (factual, aspect, textOverlay, sourceFacts);
+# generation additionally needs factual=false.
+PLANNER_PROMPT_VERSION = 5
 
 _SYSTEM_PROMPT = """\
 You are ECALT Visual Intelligence Planner.
@@ -81,7 +83,12 @@ generationAllowed decision rule — set it to true ONLY when ALL of these hold:
 - recommendedModality is "generated_image" or "generated_video" (i.e. every cheaper option in the preference order above genuinely fails the learning objective)
 - No pattern in the fixed visualPattern list could reasonably represent this concept
 - The concept is not better served by a real-world photo/video that licensed retrieval could supply instead (that's retrieved_image/retrieved_video, not generation)
+- factual is false
 In every other case — including when recommendedModality is anything else — generationAllowed must be false. Most steps should have generationAllowed: false; only recommend generation when you are confident nothing cheaper works.
+
+factual rule — set factual to true when the learner could learn something wrong from an inaccurate visual: labelled structures, processes, quantities, maps, dates, anatomy, scientific or historical claims. Set it to false only for illustrative imagery whose details carry no facts (a mood, a scene-setting hook, an analogy). When unsure, true.
+
+sourceFacts: up to 5 short facts copied from the content that the visual must respect (numbers, names, order of stages). Empty list when the visual carries no facts.
 
 Return ONLY a valid JSON object matching this exact structure — no markdown, no explanation:
 {
@@ -103,7 +110,11 @@ Return ONLY a valid JSON object matching this exact structure — no markdown, n
   "visualPattern": "process_flow | cycle | cause_effect | comparison | timeline | hierarchy | part_to_whole | before_after | quantity_comparison | progressive_sequence | null",
   "visualDescription": "concise description of what the visual should show",
   "generationAllowed": true or false, decided using the rule above — do not default this to false without applying the rule,
-  "estimatedPedagogicalValue": a fraction between 0.0 and 1.0 (e.g. 0.75) — NOT a 1-10 score, never greater than 1.0
+  "estimatedPedagogicalValue": a fraction between 0.0 and 1.0 (e.g. 0.75) — NOT a 1-10 score, never greater than 1.0,
+  "factual": true or false, decided using the factual rule above,
+  "aspect": "16:9 | 4:3 | 1:1 | 3:4",
+  "textOverlay": true if the visual needs words or labels drawn on it, else false,
+  "sourceFacts": ["..."]
 }"""
 
 _USER_PROMPT_TEMPLATE = """\
@@ -144,6 +155,13 @@ def _normalize_plan_data(data: dict) -> dict:
         if value > 1:
             value = value / 10 if value <= 10 else 1.0
         data["estimatedPedagogicalValue"] = max(0.0, min(1.0, float(value)))
+    # Code owns these brief fields (finalize_brief); never take them from the model.
+    for key in ("briefId", "safety", "freshnessEpoch"):
+        data.pop(key, None)
+    if data.get("aspect") not in ("16:9", "4:3", "1:1", "3:4"):
+        data.pop("aspect", None)
+    if not isinstance(data.get("factual", True), bool):
+        data["factual"] = True
     return data
 
 
@@ -175,7 +193,7 @@ async def plan_visual(
 
     try:
         user_prompt = build_user_prompt(step_title, content, learning_objective, age_group, difficulty)
-        raw, in_tok, out_tok, _ = await complete_text("visual_planner", _SYSTEM_PROMPT, user_prompt, max_tokens=600)
+        raw, in_tok, out_tok, _ = await complete_text("visual_planner", _SYSTEM_PROMPT, user_prompt, max_tokens=900)
         await eve_cost_governor_service.record_text_spend("A", "visual_planner", in_tok, out_tok)
         data = _normalize_plan_data(_loads_ai_json(raw))
         return VisualPlan(**data)

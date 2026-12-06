@@ -75,7 +75,8 @@ async def upload_visual_image(content_hash: str, data: bytes, content_type: str 
     return f"{settings.SUPABASE_URL}/storage/v1/object/public/{_BUCKET}/{path}"
 
 
-async def generate_step_visual(visual_description: str, uid: str | None) -> dict | None:
+async def generate_step_visual(visual_description: str, uid: str | None, *,
+                               minor: bool = True, region: str | None = None) -> dict | None:
     """Budget-checked, best-effort. Returns
     {"url", "model", "content_type", "content_hash", "size_bytes", "cost_cents",
     "prompt_hash"} on success, None on any failure (storage disabled, learner
@@ -83,8 +84,18 @@ async def generate_step_visual(visual_description: str, uid: str | None) -> dict
     callers must treat None as "fall back to a cheaper strategy" (spec section 27)."""
     from app.services.subscription_service import check_budget, record_image_usage
 
+    from app.services.eve_routing_service import provider_allowed, sanitize_outbound
+
     if not images_enabled():
         logger.debug("visual image generation skipped: storage not configured")
+        return None
+    # EVE Phase 3 / C4: only an admitted provider, and only the sanitised brief.
+    provider = get_config("visual_image")["provider"]
+    if not provider_allowed(provider, region, minor):
+        logger.info("visual image generation skipped: provider %s not admitted", provider)
+        return None
+    visual_description = sanitize_outbound(visual_description)
+    if not visual_description:
         return None
     if uid:
         allowed, _ = check_budget(uid)

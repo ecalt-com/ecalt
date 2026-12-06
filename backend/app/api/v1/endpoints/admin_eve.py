@@ -39,7 +39,7 @@ def update_config(key: str, body: ConfigUpdate, _uid: str = Depends(get_admin_us
                                                      "message": f"Known keys: {sorted(governor.DEFAULT_BUDGET_CONFIG)}"})
     if key.endswith("_pct") and body.value > 100:
         raise HTTPException(status_code=422, detail={"error": "invalid_value", "message": "Percentages must be 0-100"})
-    if key.endswith("_score") and body.value > 1:
+    if key.endswith(("_score", "_fit", "_similarity")) and body.value > 1:
         raise HTTPException(status_code=422, detail={"error": "invalid_value", "message": "Scores must be 0-1"})
     governor.set_budget_config(key, body.value)
     return {"key": key, "value": body.value}
@@ -101,3 +101,10 @@ def decide_qa(vlo_id: str, body: QADecision, uid: str = Depends(get_admin_user))
 def get_qa_stats(days: int = 30, _uid: str = Depends(get_admin_user)):
     from app.services import eve_qa_service
     return eve_qa_service.qa_stats(max(1, min(days, 365)))
+
+
+@router.get("/routing/stats")
+def get_routing_stats(days: int = 30, _uid: str = Depends(get_admin_user)):
+    """EVE Phase 3 acceptance: how many served visuals came from T0/T1."""
+    from app.services import eve_routing_service
+    return eve_routing_service.routing_stats(max(1, min(days, 365)))

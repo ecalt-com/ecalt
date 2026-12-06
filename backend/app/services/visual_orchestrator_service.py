@@ -20,10 +20,11 @@ import asyncio
 import logging
 
 from app.core.config import settings
-from app.models.visual_schemas import VisualPlan
+from app.models.visual_schemas import VisualPlan, finalize_brief
 from app.services import (
     eve_cost_governor_service,
     eve_qa_service,
+    eve_routing_service,
     visual_image_service,
     visual_planner_service,
     visual_recipe_service,
@@ -32,11 +33,9 @@ from app.services import (
     visual_video_service,
 )
 from app.services.provider_service import get_config
-from app.services.visual_router_service import RouterFlags, select_strategy
+from app.services.visual_router_service import DEFAULT_MIN_FIT, RouterFlags, build_ladder, select_strategy
 
 logger = logging.getLogger(__name__)
-
-_STRATEGY_ORDER = ["NATIVE_RENDER", "RETRIEVE_LICENSED_ASSET", "GENERATE_IMAGE", "GENERATE_VIDEO"]
 
 
 # Each _try_* returns (vlo_id, qa_verdict). vlo_id None = this strategy
@@ -58,7 +57,45 @@ async def _record_review(vlo_id: str, result) -> None:
         await asyncio.to_thread(eve_qa_service.record_auto_result, vlo_id, result)
 
 
-async def _try_native_render(plan: VisualPlan, step_title: str, content: str, grade_band: str, learning_objective: str) -> Outcome:
+def _brief_id(plan: VisualPlan) -> str | None:
+    """Written on new VLOs only while EVE routing is on (needs migration 029)."""
+    return plan.briefId if eve_routing_service.routing_enabled() else None
+
+
+async def _store_embedding(vlo_id: str | None, embedding: list[float] | None) -> None:
+    if vlo_id and embedding is not None and eve_routing_service.own_asset_search_enabled():
+        await asyncio.to_thread(eve_routing_service.store_embedding, vlo_id, embedding)
+
+
+_VERDICT_RANK = {None: 0, "auto_approved": 0, "approved": 0, "needs_review": 1, "rejected": 2}
+
+_REVISION_HINTS = {
+    "text_artifacts": "no text, letters or numbers anywhere in the image",
+    "misleading_labels": "no labels or captions",
+    "anatomy_errors": "anatomically correct",
+    "real_person_likeness": "no recognisable real person; generic figures only",
+    "distressing": "calm and non-graphic",
+}
+
+
+def revised_prompt(brief: str, review) -> str:
+    """Blueprint 4.3: one retry with the QA findings turned into constraints."""
+    hints: list[str] = []
+    for gate in review.gates:
+        if gate.passed:
+            continue
+        flags = (gate.detail or {}).get("flags") or {}
+        hints += [_REVISION_HINTS[k] for k, on in flags.items() if on and k in _REVISION_HINTS]
+        if gate.gate == "vision_match" and gate.score is not None and not any(flags.values()):
+            hints.append(f"show exactly this and nothing else: {brief}")
+        if gate.gate == "safety":
+            hints.append("simple, calm, child-friendly educational illustration")
+    hints = list(dict.fromkeys(hints)) or ["simple, clear educational illustration"]
+    return f"{brief}. Requirements: {'; '.join(hints)}."
+
+
+async def _try_native_render(plan: VisualPlan, step_title: str, content: str, grade_band: str,
+                             learning_objective: str) -> Outcome:
     if not (settings.VISUAL_NATIVE_RENDER_ENABLED and plan.visualPattern):
         return _NOTHING
     brief = plan.visualDescription or plan.concept.canonicalName
@@ -88,7 +125,7 @@ async def _try_native_render(plan: VisualPlan, step_title: str, content: str, gr
         concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
         modality=plan.recommendedModality, pedagogical_role=plan.pedagogicalRole,
         renderer_type=plan.visualPattern, recipe=recipe, version=visual_recipe_service.RECIPE_PROMPT_VERSION,
-        qa_verdict=verdict,
+        qa_verdict=verdict, brief_id=_brief_id(plan),
     )
     await _record_review(vlo_id, review)
     return vlo_id, verdict
@@ -97,7 +134,8 @@ async def _try_native_render(plan: VisualPlan, step_title: str, content: str, gr
 _RETRIEVAL_ALLOWED_GRADE_BANDS = ("adults", "all")
 
 
-async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: str) -> Outcome:
+async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: str,
+                         embedding: list[float] | None = None) -> Outcome:
     # Wikimedia Commons has no content-safety moderation (unlike e.g. Google
     # SafeSearch). Originally gated to "adults" only, but that's almost never
     # what a real journey is tagged as (age_group defaults to "all" and stays
@@ -111,7 +149,10 @@ async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: 
         and grade_band in _RETRIEVAL_ALLOWED_GRADE_BANDS
     ):
         return _NOTHING
-    query = plan.visualDescription or plan.concept.canonicalName
+    # Only the sanitised brief leaves for the external search (blueprint 5.7).
+    query = eve_routing_service.outbound_brief(plan)
+    if not query:
+        return _NOTHING
     candidate = await visual_retrieval_service.retrieve_licensed_asset(query, grade_band)
     if candidate is None:
         return _NOTHING
@@ -132,41 +173,68 @@ async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: 
         vlo=dict(
             concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
             modality="retrieved_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
-            qa_verdict=verdict,
+            qa_verdict=verdict, brief_id=_brief_id(plan),
         ),
         asset=asset,
     )
     await _record_review(vlo_id, review)
+    if verdict != "rejected":
+        await _store_embedding(vlo_id, embedding)
     return vlo_id, verdict
 
 
-async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_objective: str, uid: str | None) -> Outcome:
-    if not (settings.VISUAL_IMAGE_GENERATION_ENABLED and plan.generationAllowed):
+async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_objective: str, uid: str | None,
+                                embedding: list[float] | None = None, region: str | None = None) -> Outcome:
+    # Factual briefs never reach generation (blueprint 4.3); the router
+    # already leaves T2 off their ladder, this is the belt to its braces.
+    if not (settings.VISUAL_IMAGE_GENERATION_ENABLED and plan.generationAllowed and not plan.factual):
         return _NOTHING
-    brief = plan.visualDescription or plan.concept.canonicalName
-    result = await visual_image_service.generate_step_visual(brief, uid)
+    brief = eve_routing_service.outbound_brief(plan)
+    if not brief:
+        return _NOTHING
+    # Learner allowance (free vs paid), one per request whatever the retries.
+    if uid and eve_routing_service.routing_enabled():
+        if not await asyncio.to_thread(eve_routing_service.consume_learner_t2, uid):
+            logger.info("visual image generation skipped: learner T2 allowance used")
+            return _NOTHING
+    minor = grade_band in eve_qa_service.MINOR_BANDS
+
+    async def attempt(prompt: str):
+        result = await visual_image_service.generate_step_visual(prompt, uid, minor=minor, region=region)
+        if result is None:
+            return None, None, None
+        asset = dict(
+            asset_type="webp", external_url=result["url"],
+            source_type="ai_generated", source_name=result["model"],
+            license_type="generated", commercial_use_allowed=True, modification_allowed=True,
+            file_size_bytes=result["size_bytes"],
+            prompt_hash=result.get("prompt_hash"), model_version=result["model"],
+            cost_cents=result.get("cost_cents"), ai_generated=True, track="A",
+        )
+        review = await _review(kind="generated", grade_band=grade_band, brief=brief,
+                               asset={**asset, "url": result["url"], "size_bytes": result["size_bytes"]})
+        return result, asset, review
+
+    result, asset, review = await attempt(brief)
     if result is None:
         return _NOTHING
-    asset = dict(
-        asset_type="webp", external_url=result["url"],
-        source_type="ai_generated", source_name=result["model"],
-        license_type="generated", commercial_use_allowed=True, modification_allowed=True,
-        file_size_bytes=result["size_bytes"],
-        prompt_hash=result.get("prompt_hash"), model_version=result["model"],
-        cost_cents=result.get("cost_cents"), ai_generated=True, track="A",
-    )
-    review = await _review(kind="generated", grade_band=grade_band, brief=brief,
-                           asset={**asset, "url": result["url"], "size_bytes": result["size_bytes"]})
+    if review is not None and not review.servable:
+        retry = await attempt(revised_prompt(brief, review))
+        if retry[0] is not None and _VERDICT_RANK[retry[2].verdict if retry[2] else None] <= _VERDICT_RANK[review.verdict]:
+            result, asset, review = retry
+
     verdict = review.verdict if review else None
     vlo_id = visual_registry_service.create_active_vlo_with_asset(
         vlo=dict(
             concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
             modality="generated_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
-            qa_verdict=verdict,
+            qa_verdict=verdict, brief_id=_brief_id(plan),
         ),
         asset=asset,
     )
     await _record_review(vlo_id, review)
+    if verdict != "rejected":
+        await _store_embedding(vlo_id, embedding)
     return vlo_id, verdict
 
 
@@ -179,6 +247,62 @@ async def _try_video_generation(plan: VisualPlan, uid: str | None) -> Outcome:
     return await visual_video_service.generate_step_video(plan.visualDescription, uid), None
 
 
+async def _walk_ladder(ladder, plan: VisualPlan, step_title: str, content: str, grade_band: str,
+                       learning_objective: str, uid: str | None, region: str | None):
+    """Try each strategy cheapest tier first (EVE Phase 3). Before the first
+    paid tier: own-asset similarity search, then brief dedup and an in-flight
+    claim so concurrent steps asking for the same visual pay once.
+    Returns (strategy, vlo dict or None, awaiting_review)."""
+    embedding = None
+    claimed = False
+    checked_paid = False
+    try:
+        for option in ladder:
+            if option.tier != "T0" and not checked_paid:
+                checked_paid = True
+                if eve_routing_service.own_asset_search_enabled():
+                    embedding = await eve_routing_service.embed_brief(eve_routing_service.outbound_brief(plan))
+                    if embedding is not None:
+                        min_sim = float(eve_cost_governor_service.get_budget_config()
+                                        .get("own_asset_min_similarity", 0.6))
+                        candidates = await asyncio.to_thread(
+                            eve_routing_service.find_similar_vlos, embedding, grade_band, min_sim)
+                        brief = eve_routing_service.outbound_brief(plan)
+                        for candidate in candidates:
+                            if await eve_routing_service.verify_own_asset(candidate, brief, grade_band):
+                                visual_registry_service.record_vlo_reuse(candidate["id"])
+                                return "OWN_ASSET", {"id": candidate["id"]}, False
+                if eve_routing_service.routing_enabled() and plan.briefId:
+                    found = await asyncio.to_thread(eve_routing_service.find_vlo_by_brief, plan.briefId)
+                    if found is None:
+                        claimed = await asyncio.to_thread(eve_routing_service.claim_brief, plan.briefId)
+                        if not claimed:
+                            found = await eve_routing_service.wait_for_brief(plan.briefId)
+                            if found is None:
+                                # Someone else is still producing it: don't pay twice.
+                                logger.info("visual brief %s in flight elsewhere; text only for now", plan.briefId)
+                                return "TEXT_ONLY", None, False
+                    if found is not None:
+                        visual_registry_service.record_vlo_reuse(found["id"])
+                        return "REUSE_VLO", {"id": found["id"]}, False
+
+            if option.strategy == "NATIVE_RENDER":
+                vlo_id, verdict = await _try_native_render(plan, step_title, content, grade_band, learning_objective)
+            elif option.strategy == "RETRIEVE_LICENSED_ASSET":
+                vlo_id, verdict = await _try_retrieval(plan, grade_band, learning_objective, embedding)
+            elif option.strategy == "GENERATE_IMAGE":
+                vlo_id, verdict = await _try_image_generation(plan, grade_band, learning_objective, uid,
+                                                              embedding, region)
+            else:  # GENERATE_VIDEO
+                vlo_id, verdict = await _try_video_generation(plan, uid)
+            if vlo_id and verdict != "rejected":
+                return option.strategy, {"id": vlo_id}, verdict == "needs_review"
+        return "TEXT_ONLY", None, False
+    finally:
+        if claimed:
+            await asyncio.to_thread(eve_routing_service.release_brief, plan.briefId)
+
+
 async def plan_visual_for_step(
     journey_id: str,
     step_id: str,
@@ -188,6 +312,7 @@ async def plan_visual_for_step(
     age_group: str = "all",
     difficulty: str = "beginner",
     uid: str | None = None,
+    region: str | None = None,
 ) -> dict:
     """Plan, route, and (when enabled) execute the visual for one journey step.
 
@@ -216,6 +341,7 @@ async def plan_visual_for_step(
         )
 
         grade_band = age_group
+        finalize_brief(plan, grade_band)
         existing_vlo = None
         if plan.visualRequired:
             existing_vlo = visual_registry_service.find_reusable_vlo(
@@ -232,30 +358,21 @@ async def plan_visual_for_step(
             image_generation_enabled=settings.VISUAL_IMAGE_GENERATION_ENABLED,
             video_generation_enabled=settings.VISUAL_VIDEO_GENERATION_ENABLED,
         )
-        strategy = select_strategy(plan, existing_vlo, flags)
+        min_fit = DEFAULT_MIN_FIT
+        if eve_routing_service.routing_enabled():
+            min_fit = float(eve_cost_governor_service.get_budget_config().get("router_min_fit", DEFAULT_MIN_FIT))
+        strategy = select_strategy(plan, existing_vlo, flags, min_fit)
 
         awaiting_review = False
         if existing_vlo is not None:
             visual_registry_service.record_vlo_reuse(existing_vlo["id"])
             awaiting_review = (eve_qa_service.enabled()
                                and not eve_qa_service.is_servable(existing_vlo.get("qa_verdict")))
-        elif strategy in _STRATEGY_ORDER:
-            for candidate in _STRATEGY_ORDER[_STRATEGY_ORDER.index(strategy):]:
-                if candidate == "NATIVE_RENDER":
-                    vlo_id, verdict = await _try_native_render(plan, step_title, content, grade_band, learning_objective)
-                elif candidate == "RETRIEVE_LICENSED_ASSET":
-                    vlo_id, verdict = await _try_retrieval(plan, grade_band, learning_objective)
-                elif candidate == "GENERATE_IMAGE":
-                    vlo_id, verdict = await _try_image_generation(plan, grade_band, learning_objective, uid)
-                else:  # GENERATE_VIDEO
-                    vlo_id, verdict = await _try_video_generation(plan, uid)
-                if vlo_id and verdict != "rejected":
-                    strategy = candidate
-                    existing_vlo = {"id": vlo_id}
-                    awaiting_review = verdict == "needs_review"
-                    break
-            else:
-                strategy = "TEXT_ONLY"
+        elif strategy != "TEXT_ONLY" and strategy != "NONE":
+            strategy, existing_vlo, awaiting_review = await _walk_ladder(
+                build_ladder(plan, flags, min_fit), plan, step_title, content, grade_band,
+                learning_objective, uid, region,
+            )
 
         if awaiting_review:
             execution_status = "queued"  # waits for an admin decision (EVE QA)

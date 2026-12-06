@@ -537,6 +537,7 @@ DEFAULT_CONFIG: dict[str, dict] = {
     "visual_recipe":        {"provider": "openai", "model": "gpt-6-luna"},
     "visual_image":         {"provider": "openai", "model": "gpt-image-1-mini"},
     "visual_qa":            {"provider": "openai", "model": "gpt-6-luna"},
+    "visual_embedding":     {"provider": "openai", "model": "text-embedding-3-small"},
     # School course builder (M4)
     "school_course_outline":      {"provider": "openai", "model": "gpt-6-luna"},
     "school_step_content":        {"provider": "openai", "model": "gpt-6-luna"},
@@ -553,6 +554,7 @@ COST_PER_TOKEN: dict[str, dict[str, float]] = {
     "gpt-6-luna":                {"input": 0.000010, "output": 0.000050},
     "gpt-6.1-terra":             {"input": 0.000100, "output": 0.000500},
     "gpt-6.1-sol":               {"input": 0.000200, "output": 0.001000},
+    "text-embedding-3-small":    {"input": 0.000002, "output": 0.0},   # $0.02 / 1M tokens
     # Legacy models — keep so old usage records and stale DB configs still cost correctly
     "claude-haiku-4-5-20251001": {"input": 0.000080, "output": 0.000400},
     "claude-sonnet-4-6":         {"input": 0.000300, "output": 0.001500},
@@ -870,6 +872,21 @@ async def moderate(inputs: str | list) -> object:
     Returns the first result object (has .flagged and .categories)."""
     resp = await _get_openai().moderations.create(model="omni-moderation-latest", input=inputs)
     return resp.results[0]
+
+
+EMBEDDING_DIMENSIONS = 512
+
+
+async def embed(interaction_type: str, text: str) -> tuple[list[float], int]:
+    """One embedding (OpenAI only; Anthropic has no embeddings API).
+    Returns (vector of EMBEDDING_DIMENSIONS floats, input_tokens)."""
+    cfg = get_config(interaction_type)
+    if cfg["provider"] != "openai":
+        raise ValueError(f"embeddings need an openai model, got {cfg['provider']}")
+    resp = await _get_openai().embeddings.create(
+        model=cfg["model"], input=text, dimensions=EMBEDDING_DIMENSIONS,
+    )
+    return list(resp.data[0].embedding), resp.usage.prompt_tokens
 
 
 async def complete_vision(

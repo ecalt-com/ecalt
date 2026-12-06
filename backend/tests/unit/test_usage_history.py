@@ -160,7 +160,7 @@ class TestNoUnknownInteractionType:
         "daily_chat", "onboarding", "fingerprint", "mind_signature",
         "spark", "daily_spark", "knowledge_extraction",
         "journey", "step_content", "content_critic", "quiz", "nudge",
-        "journey_tutor", "journey_image", "visual_planner", "visual_recipe", "visual_image", "visual_qa",
+        "journey_tutor", "journey_image", "visual_planner", "visual_recipe", "visual_image", "visual_qa", "visual_embedding",
         "school_course_outline", "school_step_content", "school_faithfulness_critic",
     }
 

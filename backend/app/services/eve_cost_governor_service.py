@@ -54,6 +54,10 @@ DEFAULT_BUDGET_CONFIG: dict[str, float] = {
     "qa_vision_min_score": 0.7,
     "qa_minor_category_score": 0.2,
     "qa_sample_pct": 2.0,
+    "router_min_fit": 0.5,
+    "own_asset_min_similarity": 0.6,
+    "learner_t2_daily_free": 0.0,
+    "learner_t2_daily_paid": 5.0,
 }
 
 _CONFIG_TTL = 300.0

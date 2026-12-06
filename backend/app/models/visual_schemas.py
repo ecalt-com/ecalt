@@ -7,7 +7,7 @@ a VisualStrategy. Renderers (Phase 2), retrieval (Phase 5), generation
 import uuid
 from datetime import datetime, timezone
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Literal, Optional
 
 PedagogicalRole = Literal[
@@ -32,6 +32,7 @@ VisualModality = Literal[
 VisualStrategy = Literal[
     "NONE",
     "REUSE_VLO",
+    "OWN_ASSET",  # EVE Phase 3: an existing image found by brief similarity
     "NATIVE_RENDER",
     "RETRIEVE_LICENSED_ASSET",
     "GENERATE_IMAGE",
@@ -78,6 +79,25 @@ class VisualPlan(BaseModel):
 
     generationAllowed: bool = False
     estimatedPedagogicalValue: float = Field(0, ge=0, le=1)
+
+    # EVE Phase 3 (blueprint 4.2 VisualBrief). The planner sets the first
+    # four; finalize_brief() sets the rest in code, never the model.
+    # factual defaults to True: a visual that must be accurate is never sent
+    # to image generation (T2+), only to code-drawn or licensed real visuals.
+    factual: bool = True
+    aspect: Literal["16:9", "4:3", "1:1", "3:4"] = "16:9"
+    textOverlay: bool = False
+    sourceFacts: List[str] = Field(default_factory=list)
+    briefId: Optional[str] = None
+    safety: Optional[Literal["minor", "general"]] = None
+    freshnessEpoch: int = 0
+
+    @field_validator("sourceFacts", mode="before")
+    @classmethod
+    def _trim_facts(cls, value):
+        if not isinstance(value, list):
+            return []
+        return [str(v)[:200] for v in value if str(v).strip()][:8]
 
     model_config = {
         "json_schema_extra": {
@@ -159,6 +179,39 @@ class VisualEventRequest(BaseModel):
     vloId: str
     sessionId: str
     eventData: dict = Field(default_factory=dict)
+
+
+# The blueprint's VisualBrief is our VisualPlan plus the Phase 3 fields.
+VisualBrief = VisualPlan
+
+# Bump to make every brief id new (forces fresh assets instead of reuse).
+BRIEF_FRESHNESS_EPOCH = 1
+
+
+def finalize_brief(plan: VisualPlan, grade_band: str, minor_bands=frozenset({"kids", "teens", "all"})) -> VisualPlan:
+    """Fill the code-owned brief fields: safety profile, freshness epoch and
+    briefId, a stable hash of everything that decides what the visual shows.
+    Two steps that ask for the same visual get the same briefId, which is
+    what dedup and the in-flight claim key on."""
+    import hashlib
+    import json
+
+    plan.safety = "minor" if grade_band in minor_bands else "general"
+    plan.freshnessEpoch = BRIEF_FRESHNESS_EPOCH
+    key = {
+        "concept": plan.concept.conceptKey.strip().lower(),
+        "objective": plan.learningObjective.strip().lower(),
+        "description": plan.visualDescription.strip().lower(),
+        "modality": plan.recommendedModality,
+        "pattern": plan.visualPattern,
+        "factual": plan.factual,
+        "aspect": plan.aspect,
+        "text": plan.textOverlay,
+        "safety": plan.safety,
+        "epoch": plan.freshnessEpoch,
+    }
+    plan.briefId = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:32]
+    return plan
 
 
 def visual_plan_text_only(concept_key: str, learning_objective: str) -> VisualPlan:

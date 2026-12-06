@@ -2,14 +2,15 @@
 
 **Source:** `ECALT Visual Engine (EVE) — CTO Blueprint v1.0.pdf` (4 Dec 2026, sections 0–12 only; the PDF ends at 12.6, so the blueprint's Section 15 build order and Phase 0 definitions are missing).
 **Compared against:** this repo as of 2026-12-06 (FastAPI + Supabase Postgres + Railway; Vite/React frontend on Vercel).
-**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1 and 2 implemented on `feature/dev` behind default-off flags; migrations 027 and 028 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
+**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–3 implemented on `feature/dev` behind default-off flags; migrations 027, 028 and 029 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
 
 | Phase | Status |
 |---|---|
 | 0 Verify, measure, decide | Done |
 | 1 Cost governor + provenance | Pushed (41ed9fd), flag off, migration 027 pending |
-| 2 QA service | Implemented, flag `EVE_QA_ENABLED` off, migration 028 pending |
-| 3 Track A routing upgrade | Next |
+| 2 QA service | Pushed, flag `EVE_QA_ENABLED` off, migration 028 pending |
+| 3 Track A routing upgrade | Implemented, flags `EVE_ROUTING_ENABLED` / `EVE_OWN_ASSET_SEARCH_ENABLED` off, migration 029 pending |
+| 4 Template catalogue and motion | Next |
 | 3–8 | Not started |
 
 ---
@@ -190,6 +191,21 @@ Each phase has acceptance tests. Do not start a phase before the previous gate p
 - Learner-initiated generation controls and rate limits (free vs paid), thundering-herd lock, dedup by `briefId`.
 - Region rule: never route EEA/CH/UK learners to free-tier Gemini; enforce in the adapter filter (C4).
 - **Acceptance:** share of requests served at T0/T1 measured and reported; no learner-text reaches a provider (test with canary strings).
+
+**Phase 3 as built (2026-12-06):**
+- **Brief** (`VisualPlan`, alias `VisualBrief`, planner prompt v5): the planner now sets `factual`, `aspect`, `textOverlay`, `sourceFacts`; code sets `safety` (minor/general from the grade band), `freshnessEpoch` and `briefId` (hash of everything that decides the picture) in `finalize_brief()`. `factual` defaults to true, and generation needs `factual=false`. `budgetCapUsd` is not a brief field: the governor's reservation is the cap.
+- **Router** (`visual_router_service.py`): every enabled strategy gets a capability fit (0–1); those below `router_min_fit` (0.5) are dropped; the rest form a ladder, cheapest tier first. Factual briefs get no T2/T4. An appearance brief (real-world look, image modality) scores a diagram 0.3, so it goes to a photo. `select_strategy` keeps its old contract.
+- **One order** (resolves README "two ladders disagree"): exact VLO reuse → (before the first paid tier) own-asset search → same-brief reuse → in-flight claim → the ladder.
+- **Own-asset search**: brief embeddings (`text-embedding-3-small`, 512 dims, via `provider_service.embed`) on image VLOs, pgvector HNSW. Measured: embeddings rate a red vs a white blood cell 0.82, above true paraphrases (0.65–0.85), so similarity (≥ `own_asset_min_similarity`, 0.6) only picks up to 3 candidates and each must pass the QA vision check against the new brief before reuse. Adults-only images never go to young audiences; blocked/unreviewed never.
+- **Dedup and thundering herd**: VLOs carry `brief_id`; a servable VLO with the same brief is reused; otherwise `eve_brief_claims` gives one producer per brief (3-minute claim, released in `finally`); others wait up to 30 s for its result, then go text-only rather than pay twice.
+- **Escalation**: T0 recipes retry once (Phase 2); T2 retries once with a revised prompt built from the QA findings (e.g. "no text, letters or numbers"); the better verdict wins; then the next tier.
+- **Learner T2 allowance**: per paying account (`billing_uid`) per day, `learner_t2_daily_free` 0, `learner_t2_daily_paid` 5; one per request whatever the retries; fails closed.
+- **Outbound sanitising** (blueprint 5.7): retrieval queries, image prompts and embeddings get only the brief, with emails, links, phone numbers and @handles stripped, max 400 chars. Canary test: learner text, an email and the uid never reach any of them.
+- **Region rule (C4)**: `provider_allowed()`: free-tier providers (Gemini free, Cloudflare FLUX, Hugging Face) never for EEA/CH/UK, an unknown region, or an audience that may include minors; unknown providers never. Enforced in `visual_image_service`. Background planning has no region, so free tiers are effectively off until a region is passed (`plan_visual_for_step(region=...)`).
+- **Report**: `GET /api/v1/admin/eve/routing/stats?days=30` → plans by strategy, served by tier, `t0_t1_share_pct`.
+- Migration `029_eve_routing.sql`: `brief_id`, `eve_brief_claims`, `eve_learner_quota`, four knobs, and (where pgvector exists) `brief_embedding vector(512)` + HNSW index. Test Postgres (local compose and CI) is now `pgvector/pgvector:pg15`. Prod Supabase has pgvector 0.8.0 available, not installed; 029 installs it into `extensions`.
+- Tests: `tests/unit/test_eve_routing.py`, `tests/integration/eve/test_eve_routing_db.py` (12 concurrent claims → exactly one). Live check `scripts/eval_eve_routing.py`: **6/6** on 2026-12-06 (photosynthesis factual → diagram; aurora factual → photo; story mood → not factual; red cells photo reused for a red-cell brief; white-cell photo refused; aurora photo reused for a paraphrase).
+- **To turn on:** apply 029; `EVE_ROUTING_ENABLED=true`; then `EVE_OWN_ASSET_SEARCH_ENABLED=true` (needs pgvector; old image VLOs have no embedding, so reuse grows from new ones).
 
 ### Phase 4 — Template catalogue and motion
 - Add the missing T0 templates in priority order by measured demand: `equation-reveal`, `plot`, `number-line`, `scale-compare`, `trajectory`, `cutaway`, then `map-overlay`, `compare-slider`. Skip `stick-explainer` and `music-notation` until the Remotion spike (Phase 0) and music platform exist.

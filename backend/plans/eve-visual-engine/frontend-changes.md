@@ -58,3 +58,10 @@ Returns licence, model, prompt hash, cost, QA verdict, the VLO and the plans tha
 ### Serving
 
 `GET .../visual` now returns `status: "unavailable"` for a visual awaiting review or rejected. No frontend change is needed: that status already renders nothing.
+
+## Phase 3 — Routing report (admin)
+
+- `GET /api/v1/admin/eve/routing/stats?days=30` → `{"days", "plans", "by_strategy": {...}, "served_by_tier": {"T0": n, "T1": n, "T2": n}, "served", "t0_t1_share_pct"}`. Show it on the EVE tab: a bar per tier and the T0/T1 share as the headline number (`null` = nothing served yet).
+- New budget knobs appear in `GET /admin/eve/budget` `config` and use the same edit control: `router_min_fit` and `own_asset_min_similarity` (0–1, 422 above 1), `learner_t2_daily_free` and `learner_t2_daily_paid` (whole numbers).
+- `strategy` on `GET .../steps/{id}/visual` may now be `OWN_ASSET` (one of our own images reused). Render it like `RETRIEVE_LICENSED_ASSET` / `GENERATE_IMAGE`: it has an `asset_url`.
+- No learner UI changes.

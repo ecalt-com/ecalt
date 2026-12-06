@@ -75,7 +75,7 @@ class TestSelectStrategy:
         assert select_strategy(plan, None, ALL_OFF) == "TEXT_ONLY"
 
     def test_image_generation_requires_flag_and_allowed(self):
-        plan = _plan(visualPattern=None, generationAllowed=True)
+        plan = _plan(visualPattern=None, generationAllowed=True, factual=False)
         flags = RouterFlags(image_generation_enabled=True)
         assert select_strategy(plan, None, flags) == "GENERATE_IMAGE"
 
@@ -89,6 +89,7 @@ class TestSelectStrategy:
             visualPattern=None,
             generationAllowed=True,
             recommendedModality="generated_video",
+            factual=False,
         )
         flags = RouterFlags(video_generation_enabled=True)
         assert select_strategy(plan, None, flags) == "GENERATE_VIDEO"

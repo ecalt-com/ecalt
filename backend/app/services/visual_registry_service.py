@@ -77,13 +77,13 @@ _VLO_INSERT_SQL = """
          pedagogical_role, renderer_type, recipe, content_hash, version, status{extra_cols})
     VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s{extra_vals})
     ON CONFLICT (concept_key, learning_objective_hash, grade_band, modality, content_hash, version)
-    DO UPDATE SET updated_at = now()
+    DO UPDATE SET updated_at = now(){extra_update}
     RETURNING id
 """
 
 
 def _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
-                pedagogical_role, renderer_type, recipe, version, qa_verdict=None) -> str:
+                pedagogical_role, renderer_type, recipe, version, qa_verdict=None, brief_id=None) -> str:
     """qa_verdict is written on a NEW row only (EVE Phase 2: set at birth so a
     VLO is never briefly servable before QA lands). On conflict with an
     existing row the caller records the verdict separately. The column is
@@ -94,11 +94,18 @@ def _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
         concept_key, objective_hash(learning_objective), grade_band, modality, pedagogical_role,
         renderer_type, json.dumps(recipe), hash_text(json.dumps(recipe, sort_keys=True)), version, status,
     ]
-    if qa_verdict is None:
-        sql = _VLO_INSERT_SQL.format(extra_cols="", extra_vals="")
-    else:
-        sql = _VLO_INSERT_SQL.format(extra_cols=", qa_verdict, qa_checked_at", extra_vals=", %s, now()")
+    extra_cols, extra_vals, extra_update = "", "", ""
+    if qa_verdict is not None:
+        extra_cols += ", qa_verdict, qa_checked_at"
+        extra_vals += ", %s, now()"
         params.append(qa_verdict)
+    # EVE Phase 3 (migration 029): only named when the router passes one.
+    if brief_id is not None:
+        extra_cols += ", brief_id"
+        extra_vals += ", %s"
+        extra_update = ", brief_id = COALESCE(visual_learning_objects.brief_id, EXCLUDED.brief_id)"
+        params.append(brief_id)
+    sql = _VLO_INSERT_SQL.format(extra_cols=extra_cols, extra_vals=extra_vals, extra_update=extra_update)
     cur.execute(sql, params)
     return cur.fetchone()["id"]
 
@@ -113,6 +120,7 @@ def create_active_vlo(
     recipe: dict,
     version: int = 1,
     qa_verdict: str | None = None,
+    brief_id: str | None = None,
 ) -> str:
     """Insert a freshly-rendered VLO as immediately active — v1 has no async
     render/validate step (the recipe is already schema-validated by the
@@ -123,7 +131,7 @@ def create_active_vlo(
     with get_db() as conn:
         with conn.cursor() as cur:
             return _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
-                               pedagogical_role, renderer_type, recipe, version, qa_verdict)
+                               pedagogical_role, renderer_type, recipe, version, qa_verdict, brief_id)
 
 
 def create_active_vlo_with_asset(vlo: dict, asset: dict) -> str:
@@ -136,7 +144,7 @@ def create_active_vlo_with_asset(vlo: dict, asset: dict) -> str:
             vlo_id = _insert_vlo(
                 cur, vlo["concept_key"], vlo["learning_objective"], vlo["grade_band"], vlo["modality"],
                 vlo["pedagogical_role"], vlo.get("renderer_type"), vlo.get("recipe") or {}, vlo.get("version", 1),
-                vlo.get("qa_verdict"),
+                vlo.get("qa_verdict"), vlo.get("brief_id"),
             )
             _insert_asset(cur, vlo_id, **asset)
             return vlo_id
