@@ -84,5 +84,7 @@ def required_verification_tier(country: Optional[str], age: int) -> str:
     if is_hard_blocked(age):
         return "card"
     if country and country.strip().upper() == "IN":
-        return "card"
+        from app.core.config import settings
+        if settings.INDIA_MINORS_REQUIRE_CARD:
+            return "card"
     return "email_plus"

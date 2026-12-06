@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # end (plans/family-profiles Phase 4); 13+ profiles can be created regardless.
     ENABLE_MANAGED_CHILDREN: bool = False
     MAX_CHILDREN_PER_PARENT: int = 5
+    # India's DPDP Act wants a verified parent signal for minors, so teens (13-17) in
+    # India need the card check. Set false (Railway env) ONLY while testing to give
+    # them the same email-plus tier as teens elsewhere. Under-13s always need a card.
+    INDIA_MINORS_REQUIRE_CARD: bool = True
     # Supabase Storage — hero images bucket. Service-role key is required for
     # uploads (bypasses RLS); leave empty to disable image generation entirely.
     SUPABASE_URL: str = ""
