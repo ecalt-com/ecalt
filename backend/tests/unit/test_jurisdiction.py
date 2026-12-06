@@ -80,9 +80,23 @@ def test_under_13_always_needs_card_verification():
     assert required_verification_tier(None, 12) == "card"
 
 
-def test_india_needs_card_for_all_minors():
+def test_india_needs_card_for_all_minors(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "CARD_VERIFICATION_REQUIRED", True)
     assert required_verification_tier("IN", 15) == "card"
     assert required_verification_tier("in", 17) == "card"
+
+
+def test_no_card_for_anyone_when_verification_disabled(monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "CARD_VERIFICATION_REQUIRED", False)
+    for country, age in [("IN", 14), ("IN", 12), ("US", 10), (None, 12), ("DE", 16)]:
+        assert required_verification_tier(country, age) == "email_plus"
+
+
+def test_card_verification_is_required_by_default():
+    from app.core.config import settings
+    assert settings.CARD_VERIFICATION_REQUIRED is True
 
 
 def test_teens_elsewhere_use_email_plus():
