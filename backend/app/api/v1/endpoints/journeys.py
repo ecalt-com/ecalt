@@ -656,10 +656,11 @@ class LikeResponse(BaseModel):
 )
 def toggle_journey_like(journey_id: str, ctx: tuple = Depends(get_active_acting_uid)):
     uid, _ = ctx
-    ensure_feature_allowed(uid, "marketplace")
-    # Likes feed the marketplace; school courses never enter it (D11).
+    # Likes feed the marketplace; school courses never enter it (D11). The
+    # school check runs first so a school course is a plain 404 for everyone.
     if assert_can_read_journey(uid, journey_id):
         raise journey_not_found()
+    ensure_feature_allowed(uid, "marketplace")
     try:
         with get_db() as conn:
             with conn.cursor() as cur:
@@ -709,6 +710,8 @@ def fork_journey(journey_id: str, ctx: tuple = Depends(get_active_acting_uid)):
     forking user. The fork starts private again — it earns its own place in the
     marketplace rather than inheriting the source's popularity/approval."""
     uid, _ = ctx
+    if assert_can_read_journey(uid, journey_id):
+        raise journey_not_found()
     ensure_feature_allowed(uid, "marketplace")
     try:
         with get_db() as conn:
@@ -791,14 +794,14 @@ def submit_to_marketplace(journey_id: str, ctx: tuple = Depends(get_active_actin
     before it's publicly listed — this only requests review, it never
     publishes directly. A no-op if already pending/published."""
     uid, _ = ctx
+    if assert_can_read_journey(uid, journey_id):
+        raise journey_not_found()
     if uid.startswith("prof_"):
         # A child profile's journeys never go public; the marketplace is adults' to fill.
         raise HTTPException(status_code=403, detail={
             "error": "feature_disabled", "feature": "marketplace",
             "message": "Child profiles can't share journeys publicly.",
         })
-    if assert_can_read_journey(uid, journey_id):
-        raise journey_not_found()
     try:
         with get_db() as conn:
             with conn.cursor() as cur:

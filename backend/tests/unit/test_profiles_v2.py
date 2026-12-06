@@ -458,11 +458,13 @@ def test_child_profile_cannot_submit_to_the_marketplace():
     from app.core.auth import get_active_acting_uid
     app.dependency_overrides[get_active_acting_uid] = lambda: (PROFILE, PROFILE)
     try:
-        with TestClient(app, raise_server_exceptions=False) as c:
+        with patch("app.api.v1.endpoints.journeys.assert_can_read_journey", return_value=None), \
+                TestClient(app, raise_server_exceptions=False) as c:
             resp = c.post("/api/v1/journeys/j1/submit-to-marketplace")
     finally:
         app.dependency_overrides.clear()
-    assert resp.status_code in (403, 404, 405), resp.text
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["error"] == "feature_disabled"
 
 
 # ── Public surfaces ──────────────────────────────────────────────────────────
