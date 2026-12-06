@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.models.visual_schemas import VisualPlan, finalize_brief
 from app.services import (
     eve_cost_governor_service,
+    eve_freshness_service,
     eve_qa_service,
     eve_routing_service,
     visual_image_service,
@@ -391,6 +392,13 @@ async def plan_visual_for_step(
             vlo_id=existing_vlo["id"] if existing_vlo else None,
             planner_prompt_version=visual_planner_service.prompt_version(),
         )
+        # EVE Phase 5: remember which tracked facts this visual shows, so a
+        # changed fact takes down only its dependants. No-op while freshness is off.
+        if existing_vlo and eve_freshness_service.enabled():
+            await asyncio.to_thread(
+                eve_freshness_service.link_vlo, str(existing_vlo["id"]),
+                list(plan.sourceFacts or []) + [plan.visualDescription or ""],
+            )
 
         return {
             "status": "planned",

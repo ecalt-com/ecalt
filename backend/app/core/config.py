@@ -104,6 +104,12 @@ class Settings(BaseSettings):
     # EVE Phase 4 templates (equation_reveal, plot, number_line, ...). Turn on
     # only once the frontend renderers ship (plans/eve-visual-engine/frontend-changes.md).
     EVE_TEMPLATES_V2_ENABLED: bool = False
+    # EVE Phase 5 freshness layer: nightly source checks, fact_deps, targeted
+    # invalidation of visuals whose facts changed. Needs migration 030.
+    EVE_FRESHNESS_ENABLED: bool = False
+    # EVE Phase 5 atoms (analogies, misconceptions, question pool), pilot
+    # topics only. Needs migration 030.
+    EVE_ATOMS_ENABLED: bool = False
 
     # Schools (plans/school-courses). Off: every /schools, /school-invites,
     # /school-login and /admin/schools route returns 404. Turning it on creates nothing — schools

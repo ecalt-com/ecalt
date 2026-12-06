@@ -108,3 +108,106 @@ def get_routing_stats(days: int = 30, _uid: str = Depends(get_admin_user)):
     """EVE Phase 3 acceptance: how many served visuals came from T0/T1."""
     from app.services import eve_routing_service
     return eve_routing_service.routing_stats(max(1, min(days, 365)))
+
+
+# ── Phase 5: freshness layer and atoms ────────────────────────────────────────
+
+_TOPIC_KEY = r"^[a-z0-9][a-z0-9_.-]{1,59}$"
+
+
+class TopicUpsert(BaseModel):
+    title: str = Field(..., min_length=2, max_length=120)
+    enabled: bool = True
+    atoms_pilot: bool = False
+
+
+class SourceCreate(BaseModel):
+    kind: str = Field(..., pattern=r"^(wikipedia|rss)$")
+    ref: str = Field(..., min_length=2, max_length=500)
+
+
+class AtomsRequest(BaseModel):
+    topic_key: str = Field(..., pattern=_TOPIC_KEY)
+    concept_key: str = Field(..., min_length=2, max_length=120)
+    level: str = Field("teens", pattern=r"^[a-z_]{2,20}$")
+    lang: str = Field("en", pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
+
+
+def _check_topic_key(topic_key: str) -> None:
+    import re
+    if not re.match(_TOPIC_KEY, topic_key):
+        raise HTTPException(status_code=422, detail={"error": "invalid_topic_key",
+                                                     "message": "lower case letters, digits, _ . -"})
+
+
+@router.get("/freshness/topics")
+def get_freshness_topics(_uid: str = Depends(get_admin_user)):
+    from app.services import eve_freshness_service as fresh
+    return {"topics": fresh.list_topics()}
+
+
+@router.put("/freshness/topics/{topic_key}")
+def put_freshness_topic(topic_key: str, body: TopicUpsert, _uid: str = Depends(get_admin_user)):
+    from app.services import eve_freshness_service as fresh
+    _check_topic_key(topic_key)
+    fresh.upsert_topic(topic_key, body.title, body.enabled, body.atoms_pilot)
+    return {"topic_key": topic_key, **body.model_dump()}
+
+
+@router.post("/freshness/topics/{topic_key}/sources")
+def post_freshness_source(topic_key: str, body: SourceCreate, _uid: str = Depends(get_admin_user)):
+    from app.services import eve_freshness_service as fresh
+    _check_topic_key(topic_key)
+    if body.kind == "rss" and not body.ref.startswith("https://"):
+        raise HTTPException(status_code=422, detail={"error": "invalid_source", "message": "RSS feeds must be https"})
+    try:
+        source_id = fresh.add_source(topic_key, body.kind, body.ref.strip())
+    except HTTPException as e:
+        if e.status_code == 500:
+            raise HTTPException(status_code=404, detail={"error": "unknown_topic", "message": "Create the topic first"})
+        raise
+    return {"id": source_id, "topic_key": topic_key, **body.model_dump()}
+
+
+@router.get("/freshness/topics/{topic_key}/facts")
+def get_freshness_facts(topic_key: str, _uid: str = Depends(get_admin_user)):
+    from app.services import eve_freshness_service as fresh
+    _check_topic_key(topic_key)
+    return {"topic_key": topic_key, "facts": fresh.known_facts(topic_key)}
+
+
+@router.post("/freshness/refresh")
+async def post_freshness_refresh(topic_key: Optional[str] = None, _uid: str = Depends(get_admin_user)):
+    """Run the nightly freshness check now (one topic or all)."""
+    from app.services import eve_freshness_service as fresh
+    if topic_key:
+        _check_topic_key(topic_key)
+    if not fresh.enabled():
+        raise HTTPException(status_code=409, detail={"error": "feature_off", "message": "EVE_FRESHNESS_ENABLED is off"})
+    return await fresh.refresh(topic_key)
+
+
+@router.get("/freshness/report")
+def get_freshness_report(days: int = 30, _uid: str = Depends(get_admin_user)):
+    """Phase 5 acceptance: cost and changes per topic per day."""
+    from app.services import eve_atoms_service as atoms
+    from app.services import eve_freshness_service as fresh
+    result = fresh.report(max(1, min(days, 365)))
+    result["atoms"] = atoms.cost_report()
+    return result
+
+
+@router.post("/atoms")
+async def post_atoms(body: AtomsRequest, _uid: str = Depends(get_admin_user)):
+    from app.services import eve_atoms_service as atoms
+    try:
+        return await atoms.get_or_generate(body.topic_key, body.concept_key, body.level, body.lang)
+    except atoms.AtomError as e:
+        raise HTTPException(status_code=409, detail={"error": "atoms_unavailable", "message": str(e)})
+
+
+@router.get("/atoms")
+def get_atoms(topic_key: str, _uid: str = Depends(get_admin_user)):
+    from app.services import eve_atoms_service as atoms
+    _check_topic_key(topic_key)
+    return {"topic_key": topic_key, "atoms": atoms.list_atoms(topic_key)}

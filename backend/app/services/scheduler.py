@@ -1447,6 +1447,21 @@ def _eve_qa_sampling() -> None:
         logger.error("eve_qa_sampling failed: %s", e)
 
 
+async def _eve_freshness_refresh() -> None:
+    """EVE Phase 5 (plans/eve-visual-engine): nightly source check; a changed
+    fact takes down and re-plans only the visuals that show it."""
+    try:
+        from app.core.config import settings
+        if not settings.EVE_FRESHNESS_ENABLED:
+            return
+        from app.services.eve_freshness_service import refresh
+        summary = await refresh()
+        summary.pop("results", None)
+        logger.info("eve_freshness_refresh: %s", summary)
+    except Exception as e:
+        logger.error("eve_freshness_refresh failed: %s", e)
+
+
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
 def setup_scheduler() -> AsyncIOScheduler:
@@ -1479,6 +1494,7 @@ def setup_scheduler() -> AsyncIOScheduler:
         (_eve_global_spend_check,      "cron", {"hour": "*/6", "minute": 5}, "eve_global_spend_check"),
         (_eve_qa_sampling,             "cron", {"day_of_week": "mon",
                                               "hour": 5, "minute": 15},   "eve_qa_sampling"),
+        (_eve_freshness_refresh,       "cron", {"hour": 2, "minute": 40},  "eve_freshness_refresh"),
     ]
     for func, trigger, kwargs, job_id in jobs:
         scheduler.add_job(func, trigger, id=job_id, replace_existing=True, **kwargs)

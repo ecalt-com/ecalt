@@ -58,6 +58,9 @@ DEFAULT_BUDGET_CONFIG: dict[str, float] = {
     "own_asset_min_similarity": 0.6,
     "learner_t2_daily_free": 0.0,
     "learner_t2_daily_paid": 5.0,
+    # Freshness and atoms (Phase 5, migration 030)
+    "freshness_max_sources_per_run": 50.0,
+    "atoms_est_cents_per_concept": 0.5,
 }
 
 _CONFIG_TTL = 300.0

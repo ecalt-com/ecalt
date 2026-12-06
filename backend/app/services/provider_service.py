@@ -539,6 +539,8 @@ DEFAULT_CONFIG: dict[str, dict] = {
     "visual_image":         {"provider": "openai", "model": "gpt-image-1-mini"},
     "visual_qa":            {"provider": "openai", "model": "gpt-6-luna"},
     "visual_embedding":     {"provider": "openai", "model": "text-embedding-3-small"},
+    "eve_freshness":        {"provider": "openai", "model": "gpt-6-luna"},
+    "eve_atoms":            {"provider": "openai", "model": "gpt-6-luna"},
     # School course builder (M4)
     "school_course_outline":      {"provider": "openai", "model": "gpt-6-luna"},
     "school_step_content":        {"provider": "openai", "model": "gpt-6-luna"},
@@ -937,13 +939,13 @@ async def complete_text(
     system: str,
     user_content: str,
     max_tokens: int = 1024,
+    reasoning_effort: str | None = None,
 ) -> tuple[str, int, int, int]:
     """Single-turn, non-streaming completion. Returns (text, input_tokens, output_tokens, cached_input_tokens).
 
     `reasoning_effort` ("low"/"medium"/"high") is passed to GPT-5/GPT-6 models only. Their
     reasoning tokens count against max_completion_tokens, so an unbounded budget can be
     spent entirely on reasoning and return an empty answer (finish_reason="length")."""
-    reasoning_effort: str | None = None,
     cfg = get_config(interaction_type)
     provider, model = cfg["provider"], cfg["model"]
     from app.services.language_service import apply as apply_language, scale_tokens
@@ -966,8 +968,6 @@ async def complete_text(
             resp = await _get_openai().chat.completions.create(
                 model=model, messages=oai_messages, max_completion_tokens=max_tokens, **extra,
             )
-            in_tok = resp.usage.prompt_tokens if resp.usage else 0
-            out_tok = resp.usage.completion_tokens if resp.usage else 0
             finish = getattr(resp.choices[0], "finish_reason", None)
             if finish == "length" or not (resp.choices[0].message.content or "").strip():
                 details = getattr(resp.usage, "completion_tokens_details", None) if resp.usage else None
@@ -977,6 +977,8 @@ async def complete_text(
                     resp.usage.completion_tokens if resp.usage else "?",
                     getattr(details, "reasoning_tokens", "?"),
                 )
+            in_tok = resp.usage.prompt_tokens if resp.usage else 0
+            out_tok = resp.usage.completion_tokens if resp.usage else 0
             cached_tok = 0
             if resp.usage and hasattr(resp.usage, "prompt_tokens_details") and resp.usage.prompt_tokens_details:
                 cached_tok = resp.usage.prompt_tokens_details.cached_tokens or 0

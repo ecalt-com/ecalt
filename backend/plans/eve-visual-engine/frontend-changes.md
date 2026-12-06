@@ -95,3 +95,19 @@ Register each in `VisualLearningObject.tsx`'s `registry` by `renderer_type`, und
 ### E2E (acceptance)
 
 Playwright on dev, dark mode: a test page or fixture journey that renders one recipe per new template (use the `VALID` recipes), with a screenshot of each, and checks `aria-label` equals `alt_text`. Then set `EVE_TEMPLATES_V2_ENABLED=true` on dev.
+
+## Phase 5 — Freshness and atoms admin page
+
+New tab in the admin EVE area (admin auth, existing admin API client). No learner-facing change: visuals whose facts changed simply re-plan, and the step's visual endpoint is unchanged.
+
+| Section | API | Show |
+|---|---|---|
+| Topics | `GET /api/v1/admin/eve/freshness/topics` | Table: key, title, enabled, atoms pilot, facts count, dependants (visuals linked), sources with last change time |
+| Add or edit topic | `PUT /admin/eve/freshness/topics/{topic_key}` `{title, enabled, atoms_pilot}` | Key: lower case letters, digits, `_ . -` (422 `invalid_topic_key` otherwise) |
+| Add source | `POST /admin/eve/freshness/topics/{topic_key}/sources` `{kind: "wikipedia"\|"rss", ref}` | Wikipedia: page title (e.g. "Mount Everest"). RSS: https URL only (422 `invalid_source`). 404 `unknown_topic` if the topic doesn't exist |
+| Facts | `GET /admin/eve/freshness/topics/{topic_key}/facts` | key, statement, value, terms, epoch (epoch > 1 means it has changed) |
+| Run now | `POST /admin/eve/freshness/refresh?topic_key=` | Button. 409 `feature_off` while `EVE_FRESHNESS_ENABLED` is off. Show the summary: sources unchanged/changed/unreachable, visuals invalidated, cost, and each change (old → new) |
+| Report | `GET /admin/eve/freshness/report?days=30` | Per topic per day: sources changed, facts changed/added, visuals invalidated, atoms generated, cost (cents). `atoms.topics[]`: sets, average cost vs `estimate_cents`, ratio (flag > 1.5 in amber) |
+| Atoms | `POST /admin/eve/atoms` `{topic_key, concept_key, level, lang}`; `GET /admin/eve/atoms?topic_key=` | Generate form (pilot topics only; 409 `atoms_unavailable` with a message otherwise) and a list. Render the payload: analogies, misconceptions (belief → correction), questions with the right option marked |
+
+E2E (dark mode, dev): create a topic with one Wikipedia source, run now, see facts listed and a report row; mark it pilot and generate atoms for one concept.

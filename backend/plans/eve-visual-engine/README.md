@@ -2,7 +2,7 @@
 
 **Source:** `ECALT Visual Engine (EVE) — CTO Blueprint v1.0.pdf` (4 Dec 2026, sections 0–12 only; the PDF ends at 12.6, so the blueprint's Section 15 build order and Phase 0 definitions are missing).
 **Compared against:** this repo as of 2026-12-06 (FastAPI + Supabase Postgres + Railway; Vite/React frontend on Vercel).
-**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–4 implemented on `feature/dev` behind default-off flags (Phase 4 backend only); migrations 027, 028 and 029 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
+**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–5 implemented on `feature/dev` behind default-off flags (Phase 4 backend only); migrations 027–030 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
 
 | Phase | Status |
 |---|---|
@@ -11,7 +11,7 @@
 | 2 QA service | Pushed, flag `EVE_QA_ENABLED` off, migration 028 pending |
 | 3 Track A routing upgrade | Pushed, flags `EVE_ROUTING_ENABLED` / `EVE_OWN_ASSET_SEARCH_ENABLED` off, migration 029 pending |
 | 4 Template catalogue and motion | Backend implemented, flag `EVE_TEMPLATES_V2_ENABLED` off until the frontend renderers ship (no migration) |
-| 5 Freshness layer and atoms | Next |
+| 5 Freshness layer and atoms | Pushed, flags `EVE_FRESHNESS_ENABLED` / `EVE_ATOMS_ENABLED` off, migration 030 pending |
 | 3–8 | Not started |
 
 ---
@@ -239,6 +239,20 @@ Each phase has acceptance tests. Do not start a phase before the previous gate p
 - Use `fact_deps` to invalidate only affected VLOs (builds on `cache_invalidations`).
 - Atoms (analogies, misconceptions, question pool) only for a pilot topic first; measure cost against the blueprint's estimate before generalising.
 - **Acceptance:** unchanged sources write nothing; a changed fact invalidates only dependants; cost per topic per day reported.
+
+**Phase 5 as built (2026-12-06):**
+- `../migrations/030_eve_freshness.sql`: `eve_topics` (with `atoms_pilot`), `topic_sources` (wikipedia | rss, last content hash), `freshness_facts` (value + epoch per fact), `freshness_docs` (daily snapshot per topic), `fact_deps` (fact → VLO), `eve_freshness_runs` (cost and outcome per topic per day), `concept_atoms`; knobs `freshness_max_sources_per_run` (50), `atoms_est_cents_per_concept` (0.5).
+- `app/services/eve_freshness_service.py`, nightly job `eve_freshness_refresh` (02:40, prod scheduler only):
+  - Reads each source (Wikipedia intro extract via the action API; RSS/Atom over https, no entity expansion, 1 MB cap) and hashes the normalised text. **Same hash: no model call and no write.**
+  - Changed: `eve_freshness` model call (tier `freshness` on the EVE ledger) extracts facts. A fact is kept only if its value is in the source text (grounding) and is a bare value (≤ 40 chars, ≤ 6 words).
+  - **A fact counts as changed only when its old value is gone from the source** (and it came from that source). The live check showed the model copies values with a different span on every run ("8,848.86 m" vs "8,848.86 m (29,031 ft)"); without this rule every edit to a page would take down unrelated visuals.
+  - A changed fact gets epoch + 1; only VLOs in `fact_deps` for it are set `deprecated` and their plans detached, then those steps are re-planned with an "up-to-date facts" note (old → new) appended to the lesson text. A closed Track A budget or a failed extraction keeps the old hash, so the source is retried next night.
+  - `fact_deps` are written when a visual is planned (`link_vlo`, orchestrator): a fact is linked when the recipe, description or source facts contain its value (numbers compared as numbers) **and** one of its terms, so a stray "8848" in an unrelated chart is not a dependant.
+  - Not covered: the lesson text itself is not regenerated when a fact changes (only its visual). Step content regeneration is a content-pipeline decision and is left out.
+- `app/services/eve_atoms_service.py`: analogies (1–3), misconceptions with corrections (1–5), multiple-choice question pool (3–8, one right answer), keyed `concept#level#lang#epoch` where epoch = 1 + number of fact changes in the topic, so a changed fact gives new atoms. Pilot topics only (`atoms_pilot`), current facts as grounding, one retry with the validation error, QA safety gate with the minor profile before saving. Measured cost per concept is reported against `atoms_est_cents_per_concept`.
+- Admin API (UI documented in `frontend-changes.md`): `GET /admin/eve/freshness/topics`, `PUT /freshness/topics/{key}`, `POST /freshness/topics/{key}/sources`, `GET /freshness/topics/{key}/facts`, `POST /freshness/refresh[?topic_key=]`, `GET /freshness/report?days=` (per topic per day + atoms cost vs estimate), `POST /atoms`, `GET /atoms?topic_key=`.
+- Tests: `tests/unit/test_eve_freshness.py` (matching, grounding, RSS safety, unchanged → no writes, change rules, atoms validation/caching/safety, admin, scheduler), `tests/integration/eve/test_eve_freshness_db.py` (real Postgres: unchanged source writes nothing, including formatting-only differences; a changed Everest height deprecates only the Everest-height visual and re-plans only its step, K2 and first-ascent visuals and an unrelated chart with the same number stay; atoms key moves to epoch 2 after the change; cost per topic per day). Live check `scripts/eval_eve_freshness.py`: **3/3** on 2026-12-06 (Everest, Jupiter, Human heart from live Wikipedia: every value grounded, 88–100% of keys reused on a second run, a simulated change to one number detected as exactly that fact). About 0.11 cents per extraction.
+- **To turn on:** apply 030; `EVE_FRESHNESS_ENABLED=true`; create a topic and sources through the admin API; for atoms set `atoms_pilot` on one topic and `EVE_ATOMS_ENABLED=true`, generate for a handful of concepts, compare `GET /freshness/report` atoms cost with the estimate before adding topics.
 
 ### Phase 6 — Track B MVP (human-approved, minimal platforms)
 - Migration: `trend_items`, `content_packs`, `pack_approvals`, `platform_specs`, `publish_receipts`.
