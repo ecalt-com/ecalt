@@ -50,7 +50,7 @@ class TestCreateActiveVloVersion:
         assert vlo_id == "vlo-new"
         args, _ = fake_cursor.execute.call_args
         _, params = args
-        assert params[-1] == 3
+        assert params[8] == 3  # version (status follows it since EVE Phase 2)
 
     def test_default_version_is_one(self):
         fake_get_db, fake_cursor = _fake_db({"id": "vlo-new"})
@@ -62,7 +62,7 @@ class TestCreateActiveVloVersion:
             )
         args, _ = fake_cursor.execute.call_args
         _, params = args
-        assert params[-1] == 1
+        assert params[8] == 1
 
 
 class TestEffectivenessScore:

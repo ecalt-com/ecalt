@@ -37,3 +37,24 @@ Screen:
 ### `GET /api/v1/admin/eve/provenance/{asset_id}`
 
 Returns licence, model, prompt hash, cost, QA verdict, the VLO and the plans that use it. 404 `asset_not_found`. Show it from wherever an asset is listed (e.g. a "Provenance" link).
+
+## Phase 2 — QA review queue (admin) and "Report a problem" (learner)
+
+### Admin: "EVE → Review" tab
+
+- `GET /api/v1/admin/eve/qa/queue?status=needs_review|sample|rejected&limit=50` → `{"status", "items": [...]}`. Each item: `vlo_id`, `concept_key`, `grade_band`, `modality`, `renderer_type`, `recipe` (render it with the existing `VisualLearningObject` renderers), `asset_url`, `attribution`, `license_type`, `source_name`, `qa_verdict`, `used_by` (`[{journey_id, step_id}]`), `events` (newest first: `stage` auto|human|report|sample, `gate`, `passed`, `hard`, `score`, `verdict`, `detail`, `actor`, `created_at`).
+- Show the visual, then the failed gates with their `detail` (`unsupported` items for fact checks, moderation `scores`, vision `flags` and `notes`), then any learner reports (`detail.reason`, `detail.note`).
+- Approve / Reject buttons → `POST /api/v1/admin/eve/qa/{vlo_id}/decision` with `{"decision": "approved"|"rejected", "reason": "..."}`. 404 `vlo_not_found`.
+- `sample` items are already live; approving just closes the spot check.
+- `GET /api/v1/admin/eve/qa/stats?days=30` → `verdicts`, `human_decisions`, `agreement_pct` (null until humans have decided), `reports`. Show agreement against the 90% target.
+
+### Learner: "Report a problem" on a visual
+
+- Small text button under every visual (`StepNode` / `VisualLearningObject`).
+- Choices: "This is wrong", "This is confusing", "This isn't appropriate", "It doesn't load", "Something else" (+ optional note, 500 chars) → `POST /api/v1/journeys/{journey_id}/steps/{step_id}/visual/report` with `{"vloId", "reason": "wrong"|"confusing"|"inappropriate"|"broken"|"other", "note"}`.
+- 202 `{"status": "reported"}` → hide the visual straight away and say "Thanks, we've taken it down while we check it." 202 `{"status": "disabled"}` → just thank them. 404 `visual_not_found`, 429 when rate-limited.
+- Child profiles: keep the button; the same flow applies.
+
+### Serving
+
+`GET .../visual` now returns `status: "unavailable"` for a visual awaiting review or rejected. No frontend change is needed: that status already renders nothing.

@@ -536,6 +536,7 @@ DEFAULT_CONFIG: dict[str, dict] = {
     "visual_planner":       {"provider": "openai", "model": "gpt-6-luna"},
     "visual_recipe":        {"provider": "openai", "model": "gpt-6-luna"},
     "visual_image":         {"provider": "openai", "model": "gpt-image-1-mini"},
+    "visual_qa":            {"provider": "openai", "model": "gpt-6-luna"},
     # School course builder (M4)
     "school_course_outline":      {"provider": "openai", "model": "gpt-6-luna"},
     "school_step_content":        {"provider": "openai", "model": "gpt-6-luna"},
@@ -869,6 +870,46 @@ async def moderate(inputs: str | list) -> object:
     Returns the first result object (has .flagged and .categories)."""
     resp = await _get_openai().moderations.create(model="omni-moderation-latest", input=inputs)
     return resp.results[0]
+
+
+async def complete_vision(
+    interaction_type: str,
+    system: str,
+    user_text: str,
+    image_url: str,
+    max_tokens: int = 500,
+) -> tuple[str, int, int]:
+    """Single-turn completion over one image (by public URL).
+    Returns (text, input_tokens, output_tokens)."""
+    cfg = get_config(interaction_type)
+    provider, model = cfg["provider"], cfg["model"]
+    try:
+        if provider == "openai":
+            resp = await _get_openai().chat.completions.create(
+                model=model,
+                max_completion_tokens=max_tokens,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": [
+                        {"type": "text", "text": user_text},
+                        {"type": "image_url", "image_url": {"url": image_url}},
+                    ]},
+                ],
+            )
+            in_tok = resp.usage.prompt_tokens if resp.usage else 0
+            out_tok = resp.usage.completion_tokens if resp.usage else 0
+            return (resp.choices[0].message.content or "").strip(), in_tok, out_tok
+        resp = await _get_anthropic().messages.create(
+            model=model, max_tokens=max_tokens, system=system,
+            messages=[{"role": "user", "content": [
+                {"type": "image", "source": {"type": "url", "url": image_url}},
+                {"type": "text", "text": user_text},
+            ]}],
+        )
+        return resp.content[0].text.strip(), resp.usage.input_tokens, resp.usage.output_tokens
+    except Exception as e:
+        await _maybe_alert_credits(provider, e)
+        raise
 
 
 # ── Non-streaming completion ──────────────────────────────────────────────────

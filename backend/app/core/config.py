@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     # reads or writes, no caps, no kill switches — spending behaves exactly as
     # before. Needs migration 027_eve_cost_governor.sql before turning on.
     EVE_COST_GOVERNOR_ENABLED: bool = False
+    # EVE QA gates (Phase 2). Off: no QA calls and no serving gate; visuals
+    # behave exactly as before. Needs migration 028_eve_qa.sql.
+    EVE_QA_ENABLED: bool = False
 
     # Schools (plans/school-courses). Off: every /schools, /school-invites,
     # /school-login and /admin/schools route returns 404. Turning it on creates nothing — schools

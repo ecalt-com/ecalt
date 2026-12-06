@@ -39,6 +39,8 @@ def update_config(key: str, body: ConfigUpdate, _uid: str = Depends(get_admin_us
                                                      "message": f"Known keys: {sorted(governor.DEFAULT_BUDGET_CONFIG)}"})
     if key.endswith("_pct") and body.value > 100:
         raise HTTPException(status_code=422, detail={"error": "invalid_value", "message": "Percentages must be 0-100"})
+    if key.endswith("_score") and body.value > 1:
+        raise HTTPException(status_code=422, detail={"error": "invalid_value", "message": "Scores must be 0-1"})
     governor.set_budget_config(key, body.value)
     return {"key": key, "value": body.value}
 
@@ -61,3 +63,41 @@ def get_provenance(asset_id: str, _uid: str = Depends(get_admin_user)):
     if result is None:
         raise HTTPException(status_code=404, detail={"error": "asset_not_found", "message": "No such asset"})
     return result
+
+
+# ── QA review queue (Phase 2) ─────────────────────────────────────────────────
+
+class QADecision(BaseModel):
+    decision: str = Field(..., pattern="^(approved|rejected)$")
+    reason: Optional[str] = Field(None, max_length=500)
+
+
+@router.get("/qa/queue")
+def get_qa_queue(status: str = "needs_review", limit: int = 50, _uid: str = Depends(get_admin_user)):
+    """needs_review (waiting, not shown), sample (weekly spot checks, still
+    shown) or rejected. Oldest first."""
+    from app.services import eve_qa_service
+    if status not in eve_qa_service.QUEUE_FILTERS:
+        raise HTTPException(status_code=422, detail={"error": "invalid_status",
+                                                     "message": f"Use one of {sorted(eve_qa_service.QUEUE_FILTERS)}"})
+    return {"status": status, "items": eve_qa_service.review_queue(status, max(1, min(limit, 200)))}
+
+
+@router.post("/qa/{vlo_id}/decision")
+def decide_qa(vlo_id: str, body: QADecision, uid: str = Depends(get_admin_user)):
+    from app.services import eve_qa_service
+    try:
+        row = eve_qa_service.apply_human_decision(vlo_id, body.decision, uid, body.reason)
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"error": "invalid_decision", "message": "approved or rejected"})
+    except Exception:
+        row = None  # malformed uuid
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "vlo_not_found", "message": "No such visual"})
+    return {"vlo_id": vlo_id, "qa_verdict": row["qa_verdict"], "status": row["status"]}
+
+
+@router.get("/qa/stats")
+def get_qa_stats(days: int = 30, _uid: str = Depends(get_admin_user)):
+    from app.services import eve_qa_service
+    return eve_qa_service.qa_stats(max(1, min(days, 365)))

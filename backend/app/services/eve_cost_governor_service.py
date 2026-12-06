@@ -50,6 +50,10 @@ DEFAULT_BUDGET_CONFIG: dict[str, float] = {
     "burst_multiplier": 2.0,
     "global_ai_alarm_pct": 40.0,
     "usd_inr_rate": 85.0,
+    # QA (Phase 2, migration 028)
+    "qa_vision_min_score": 0.7,
+    "qa_minor_category_score": 0.2,
+    "qa_sample_pct": 2.0,
 }
 
 _CONFIG_TTL = 300.0
@@ -436,8 +440,9 @@ def record_spend(track: str, tier: str, cents: float) -> list[Crossing]:
         return []
 
 
-async def record_text_spend(track: str, interaction_type: str, input_tokens: int, output_tokens: int) -> None:
-    """Record an EVE text call (planner, recipe, brief) as tier 'brief'. These
+async def record_text_spend(track: str, interaction_type: str, input_tokens: int, output_tokens: int,
+                            tier: str = "brief") -> None:
+    """Record an EVE text call (planner, recipe, brief; QA uses tier 'qa'). These
     calls are not charged to a learner, so without this their cost is
     invisible. Never raises."""
     if not enabled():
@@ -448,7 +453,7 @@ async def record_text_spend(track: str, interaction_type: str, input_tokens: int
         from app.services.provider_service import cost_for_tokens, get_config
 
         cents = cost_for_tokens(get_config(interaction_type)["model"], input_tokens, output_tokens)
-        crossings = await asyncio.to_thread(record_spend, track, "brief", cents)
+        crossings = await asyncio.to_thread(record_spend, track, tier, cents)
         await send_alerts(crossings)
     except Exception:
         logger.exception("eve: record_text_spend failed for %s", interaction_type)
@@ -514,7 +519,7 @@ def budget_status() -> dict:
 
 def global_spend_status(today: date | None = None) -> dict:
     """Total AI spend this month vs month-to-date revenue. EVE text calls
-    (tier 'brief') are added because they are not in token_usage; EVE images
+    (tiers 'brief' and 'qa') are added because they are not in token_usage; EVE images
     charged to a learner already are, so other tiers are not added."""
     today = today or _today()
     cfg = get_budget_config()
@@ -530,7 +535,7 @@ def global_spend_status(today: date | None = None) -> dict:
             )
             spend = float(cur.fetchone()["s"])
             cur.execute(
-                "SELECT COALESCE(SUM(spent_cents), 0) AS s FROM eve_spend_ledger WHERE tier = 'brief' AND day >= %s",
+                "SELECT COALESCE(SUM(spent_cents), 0) AS s FROM eve_spend_ledger WHERE tier IN ('brief', 'qa') AND day >= %s",
                 (month_start,),
             )
             spend += float(cur.fetchone()["s"])

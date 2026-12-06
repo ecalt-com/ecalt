@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.models.visual_schemas import VisualPlan
 from app.services import (
     eve_cost_governor_service,
+    eve_qa_service,
     visual_image_service,
     visual_planner_service,
     visual_recipe_service,
@@ -38,26 +39,65 @@ logger = logging.getLogger(__name__)
 _STRATEGY_ORDER = ["NATIVE_RENDER", "RETRIEVE_LICENSED_ASSET", "GENERATE_IMAGE", "GENERATE_VIDEO"]
 
 
-async def _try_native_render(plan: VisualPlan, step_title: str, content: str, grade_band: str, learning_objective: str) -> str | None:
+# Each _try_* returns (vlo_id, qa_verdict). vlo_id None = this strategy
+# produced nothing; qa_verdict None = EVE QA is off. A "rejected" candidate is
+# saved blocked (for the audit trail) and the chain moves on; "needs_review"
+# stops the chain and the plan waits for an admin (EVE Phase 2).
+Outcome = tuple[str | None, str | None]
+_NOTHING: Outcome = (None, None)
+
+
+async def _review(**kwargs) -> "eve_qa_service.QAResult | None":
+    if not eve_qa_service.enabled():
+        return None
+    return await eve_qa_service.review_candidate(**kwargs)
+
+
+async def _record_review(vlo_id: str, result) -> None:
+    if result is not None:
+        await asyncio.to_thread(eve_qa_service.record_auto_result, vlo_id, result)
+
+
+async def _try_native_render(plan: VisualPlan, step_title: str, content: str, grade_band: str, learning_objective: str) -> Outcome:
     if not (settings.VISUAL_NATIVE_RENDER_ENABLED and plan.visualPattern):
-        return None
-    recipe = await visual_recipe_service.generate_recipe(
-        pattern=plan.visualPattern, step_title=step_title, content=content,
-        visual_description=plan.visualDescription,
-    )
+        return _NOTHING
+    brief = plan.visualDescription or plan.concept.canonicalName
+
+    async def attempt():
+        recipe = await visual_recipe_service.generate_recipe(
+            pattern=plan.visualPattern, step_title=step_title, content=content,
+            visual_description=plan.visualDescription,
+        )
+        if recipe is None:
+            return None, None
+        review = await _review(kind="native", grade_band=grade_band, brief=brief, content=content, recipe=recipe)
+        return recipe, review
+
+    recipe, review = await attempt()
     if recipe is None:
-        return None
-    return visual_registry_service.create_active_vlo(
+        return _NOTHING
+    # Blueprint 4.3: on QA failure retry once with a fresh recipe before
+    # sending it to review.
+    if review is not None and not review.servable:
+        retry_recipe, retry_review = await attempt()
+        if retry_recipe is not None and retry_review is not None and retry_review.servable:
+            recipe, review = retry_recipe, retry_review
+
+    verdict = review.verdict if review else None
+    vlo_id = visual_registry_service.create_active_vlo(
         concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
         modality=plan.recommendedModality, pedagogical_role=plan.pedagogicalRole,
         renderer_type=plan.visualPattern, recipe=recipe, version=visual_recipe_service.RECIPE_PROMPT_VERSION,
+        qa_verdict=verdict,
     )
+    await _record_review(vlo_id, review)
+    return vlo_id, verdict
 
 
 _RETRIEVAL_ALLOWED_GRADE_BANDS = ("adults", "all")
 
 
-async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: str) -> str | None:
+async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: str) -> Outcome:
     # Wikimedia Commons has no content-safety moderation (unlike e.g. Google
     # SafeSearch). Originally gated to "adults" only, but that's almost never
     # what a real journey is tagged as (age_group defaults to "all" and stays
@@ -70,58 +110,73 @@ async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: 
         and plan.conceptProperties.requiresRealWorldContext
         and grade_band in _RETRIEVAL_ALLOWED_GRADE_BANDS
     ):
-        return None
+        return _NOTHING
     query = plan.visualDescription or plan.concept.canonicalName
     candidate = await visual_retrieval_service.retrieve_licensed_asset(query, grade_band)
     if candidate is None:
-        return None
-    return visual_registry_service.create_active_vlo_with_asset(
+        return _NOTHING
+    asset = dict(
+        asset_type="external_embed", external_url=candidate.external_url,
+        source_type=candidate.license.source, source_name=candidate.license.source,
+        license_type=candidate.license.license, license_url=candidate.license.license_url,
+        attribution=candidate.license.attribution,
+        commercial_use_allowed=candidate.license.commercial_use_allowed,
+        modification_allowed=candidate.license.modification_allowed,
+        width=candidate.width, height=candidate.height,
+        cost_cents=0, ai_generated=False, track="A",
+    )
+    review = await _review(kind="retrieved", grade_band=grade_band, brief=query,
+                           asset={**asset, "url": candidate.external_url})
+    verdict = review.verdict if review else None
+    vlo_id = visual_registry_service.create_active_vlo_with_asset(
         vlo=dict(
             concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
             modality="retrieved_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
+            qa_verdict=verdict,
         ),
-        asset=dict(
-            asset_type="external_embed", external_url=candidate.external_url,
-            source_type=candidate.license.source, source_name=candidate.license.source,
-            license_type=candidate.license.license, license_url=candidate.license.license_url,
-            attribution=candidate.license.attribution,
-            commercial_use_allowed=candidate.license.commercial_use_allowed,
-            modification_allowed=candidate.license.modification_allowed,
-            width=candidate.width, height=candidate.height,
-            cost_cents=0, ai_generated=False, track="A",
-        ),
+        asset=asset,
     )
+    await _record_review(vlo_id, review)
+    return vlo_id, verdict
 
 
-async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_objective: str, uid: str | None) -> str | None:
+async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_objective: str, uid: str | None) -> Outcome:
     if not (settings.VISUAL_IMAGE_GENERATION_ENABLED and plan.generationAllowed):
-        return None
-    result = await visual_image_service.generate_step_visual(plan.visualDescription or plan.concept.canonicalName, uid)
+        return _NOTHING
+    brief = plan.visualDescription or plan.concept.canonicalName
+    result = await visual_image_service.generate_step_visual(brief, uid)
     if result is None:
-        return None
-    return visual_registry_service.create_active_vlo_with_asset(
+        return _NOTHING
+    asset = dict(
+        asset_type="webp", external_url=result["url"],
+        source_type="ai_generated", source_name=result["model"],
+        license_type="generated", commercial_use_allowed=True, modification_allowed=True,
+        file_size_bytes=result["size_bytes"],
+        prompt_hash=result.get("prompt_hash"), model_version=result["model"],
+        cost_cents=result.get("cost_cents"), ai_generated=True, track="A",
+    )
+    review = await _review(kind="generated", grade_band=grade_band, brief=brief,
+                           asset={**asset, "url": result["url"], "size_bytes": result["size_bytes"]})
+    verdict = review.verdict if review else None
+    vlo_id = visual_registry_service.create_active_vlo_with_asset(
         vlo=dict(
             concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
             modality="generated_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
+            qa_verdict=verdict,
         ),
-        asset=dict(
-            asset_type="webp", external_url=result["url"],
-            source_type="ai_generated", source_name=result["model"],
-            license_type="generated", commercial_use_allowed=True, modification_allowed=True,
-            file_size_bytes=result["size_bytes"],
-            prompt_hash=result.get("prompt_hash"), model_version=result["model"],
-            cost_cents=result.get("cost_cents"), ai_generated=True, track="A",
-        ),
+        asset=asset,
     )
+    await _record_review(vlo_id, review)
+    return vlo_id, verdict
 
 
-async def _try_video_generation(plan: VisualPlan, uid: str | None) -> str | None:
+async def _try_video_generation(plan: VisualPlan, uid: str | None) -> Outcome:
     if not (settings.VISUAL_VIDEO_GENERATION_ENABLED and plan.generationAllowed
             and plan.recommendedModality == "generated_video"):
-        return None
+        return _NOTHING
     # Always None -- see visual_video_service module docstring (Phase 7
     # deliberately not implemented until demand is measured).
-    return await visual_video_service.generate_step_video(plan.visualDescription, uid)
+    return await visual_video_service.generate_step_video(plan.visualDescription, uid), None
 
 
 async def plan_visual_for_step(
@@ -179,26 +234,33 @@ async def plan_visual_for_step(
         )
         strategy = select_strategy(plan, existing_vlo, flags)
 
+        awaiting_review = False
         if existing_vlo is not None:
             visual_registry_service.record_vlo_reuse(existing_vlo["id"])
+            awaiting_review = (eve_qa_service.enabled()
+                               and not eve_qa_service.is_servable(existing_vlo.get("qa_verdict")))
         elif strategy in _STRATEGY_ORDER:
             for candidate in _STRATEGY_ORDER[_STRATEGY_ORDER.index(strategy):]:
                 if candidate == "NATIVE_RENDER":
-                    vlo_id = await _try_native_render(plan, step_title, content, grade_band, learning_objective)
+                    vlo_id, verdict = await _try_native_render(plan, step_title, content, grade_band, learning_objective)
                 elif candidate == "RETRIEVE_LICENSED_ASSET":
-                    vlo_id = await _try_retrieval(plan, grade_band, learning_objective)
+                    vlo_id, verdict = await _try_retrieval(plan, grade_band, learning_objective)
                 elif candidate == "GENERATE_IMAGE":
-                    vlo_id = await _try_image_generation(plan, grade_band, learning_objective, uid)
+                    vlo_id, verdict = await _try_image_generation(plan, grade_band, learning_objective, uid)
                 else:  # GENERATE_VIDEO
-                    vlo_id = await _try_video_generation(plan, uid)
-                if vlo_id:
+                    vlo_id, verdict = await _try_video_generation(plan, uid)
+                if vlo_id and verdict != "rejected":
                     strategy = candidate
                     existing_vlo = {"id": vlo_id}
+                    awaiting_review = verdict == "needs_review"
                     break
             else:
                 strategy = "TEXT_ONLY"
 
-        execution_status = "ready" if existing_vlo else ("skipped" if strategy in ("NONE", "TEXT_ONLY") else "planned")
+        if awaiting_review:
+            execution_status = "queued"  # waits for an admin decision (EVE QA)
+        else:
+            execution_status = "ready" if existing_vlo else ("skipped" if strategy in ("NONE", "TEXT_ONLY") else "planned")
 
         plan_id = visual_registry_service.upsert_visual_plan(
             journey_id=journey_id,

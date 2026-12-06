@@ -1433,6 +1433,20 @@ async def _eve_global_spend_check() -> None:
         logger.error("eve_global_spend_check failed: %s", e)
 
 
+def _eve_qa_sampling() -> None:
+    """EVE QA (plans/eve-visual-engine Phase 2): weekly spot check of a share
+    of last week's auto-approved visuals by a human."""
+    try:
+        from app.core.config import settings
+        if not settings.EVE_QA_ENABLED:
+            return
+        from app.services.eve_qa_service import sample_for_review
+        n = sample_for_review()
+        logger.info("eve_qa_sampling: sampled %s visuals for review", n)
+    except Exception as e:
+        logger.error("eve_qa_sampling failed: %s", e)
+
+
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
 def setup_scheduler() -> AsyncIOScheduler:
@@ -1463,6 +1477,8 @@ def setup_scheduler() -> AsyncIOScheduler:
         (_school_offboarding_dispatch, "cron", {"hour": 4, "minute": 40},  "school_offboarding_dispatch"),
         (_school_jobs_health,          "cron", {"minute": "*/15"},         "school_jobs_health"),
         (_eve_global_spend_check,      "cron", {"hour": "*/6", "minute": 5}, "eve_global_spend_check"),
+        (_eve_qa_sampling,             "cron", {"day_of_week": "mon",
+                                              "hour": 5, "minute": 15},   "eve_qa_sampling"),
     ]
     for func, trigger, kwargs, job_id in jobs:
         scheduler.add_job(func, trigger, id=job_id, replace_existing=True, **kwargs)

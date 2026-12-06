@@ -2,13 +2,14 @@
 
 **Source:** `ECALT Visual Engine (EVE) — CTO Blueprint v1.0.pdf` (4 Dec 2026, sections 0–12 only; the PDF ends at 12.6, so the blueprint's Section 15 build order and Phase 0 definitions are missing).
 **Compared against:** this repo as of 2026-12-06 (FastAPI + Supabase Postgres + Railway; Vite/React frontend on Vercel).
-**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phase 1 implemented on `feature/dev` behind `EVE_COST_GOVERNOR_ENABLED=false`; migration 027 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
+**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1 and 2 implemented on `feature/dev` behind default-off flags; migrations 027 and 028 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
 
 | Phase | Status |
 |---|---|
 | 0 Verify, measure, decide | Done |
-| 1 Cost governor + provenance | Implemented, flag off, migration 027 pending |
-| 2 QA service | Next |
+| 1 Cost governor + provenance | Pushed (41ed9fd), flag off, migration 027 pending |
+| 2 QA service | Implemented, flag `EVE_QA_ENABLED` off, migration 028 pending |
+| 3 Track A routing upgrade | Next |
 | 3–8 | Not started |
 
 ---
@@ -168,6 +169,19 @@ Each phase has acceptance tests. Do not start a phase before the previous gate p
 - Admin review queue endpoint (frontend documented, not built).
 - Wire QA into the orchestrator so generated and retrieved assets are not served until verdict is `auto_approved`/`approved`.
 - **Acceptance:** adversarial test set (text artefacts, real-person likeness, wrong labels) blocked; factual-doubt content falls back to T0; weekly 1–2% sampling job exists.
+
+**Phase 2 as built (2026-12-06):**
+- `../migrations/028_eve_qa.sql`: `qa_verdict`, `qa_checked_at`, `qa_sampled_at`, `qa_reviewed_at`, `qa_reviewer` on `visual_learning_objects`; `visual_qa_events` (every gate result, human decision, learner report, sample); QA knobs in `eve_budget_config` (`qa_vision_min_score` 0.7, `qa_minor_category_score` 0.2, `qa_sample_pct` 2).
+- `app/services/eve_qa_service.py`: gates in order technical → brand/legal → safety → vision match (images) or fact check (native recipes). Hard fail → `rejected`; soft fail or a gate that could not run → `needs_review`; else `auto_approved`. Paid gates are skipped after a hard fail. Minor profile (bands `kids`, `teens`, `all`) rejects at any unsafe moderation score ≥ 0.2. A real-person likeness is rejected for generated images and minor audiences, and sent to review for retrieved photos in adult lessons.
+- `provider_service.complete_vision()` and interaction type `visual_qa` (`gpt-6-luna`); QA spend is recorded as EVE tier `qa`.
+- Orchestrator: QA runs before a VLO is saved and the verdict is written at birth. Native recipes get one fresh retry on a failed review. `rejected` is saved blocked and the chain moves to the next strategy; `needs_review` stops the chain and the plan is `queued`.
+- Serving: `GET .../steps/{id}/visual` returns `unavailable` for a blocked VLO, and (QA on) for `needs_review`/`rejected`. VLOs from before QA (verdict NULL) are served as before.
+- Learner report: `POST /api/v1/journeys/{id}/steps/{id}/visual/report` (`vloId`, `reason` wrong|confusing|inappropriate|broken|other, `note`), 10/hour. Takes the visual down at once (`needs_review`).
+- Admin: `GET /api/v1/admin/eve/qa/queue?status=needs_review|sample|rejected`, `POST /admin/eve/qa/{vlo_id}/decision` (`approved`|`rejected`, `reason`), `GET /admin/eve/qa/stats` (verdict counts, reports, agreement of confident auto verdicts with humans, for the 12.6 promotion rule).
+- Scheduler `eve_qa_sampling` (Mon 05:15, prod only): samples `qa_sample_pct`% of last week's auto-approved VLOs for human review; they stay served.
+- QA columns are only read or written while `EVE_QA_ENABLED` is on, so the code runs on a database without 028 while the flag is off.
+- Tests: `tests/unit/test_eve_qa.py` (gates and the adversarial set), `test_eve_qa_wiring.py` (chain, serving gate, report, admin), `tests/integration/eve/test_eve_qa_db.py` (real Postgres). Live check `scripts/eval_eve_qa.py` against the real models: **7/7** on 2026-12-06 (supported recipe approved; wrong number held; unsafe label rejected; matching photo approved; mismatched photo held at alignment 0.02; real person rejected for a mixed audience and held for adults).
+- **To turn on:** apply 027 and 028, set `EVE_QA_ENABLED=true`. Expect some diagrams in review at first; watch `GET /admin/eve/qa/stats`.
 
 ### Phase 3 — Track A routing upgrade
 - Extend `VisualPlan` into `VisualBrief` (fields from the blueprint that are missing) via a versioned prompt bump.

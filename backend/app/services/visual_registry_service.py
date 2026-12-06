@@ -12,6 +12,13 @@ from app.core.database import get_db
 from app.models.visual_schemas import VisualPlan
 
 
+def _qa_columns() -> bool:
+    """The QA columns (migration 028) are only read while EVE QA is on, so
+    this module keeps working against a database without 028."""
+    from app.core.config import settings
+    return bool(settings.EVE_QA_ENABLED)
+
+
 def hash_text(value: str) -> str:
     return hashlib.sha256(value.strip().lower().encode("utf-8")).hexdigest()[:16]
 
@@ -47,7 +54,7 @@ def find_reusable_vlo(
                 """
                 SELECT id, concept_key, learning_objective_hash, grade_band, modality,
                        pedagogical_role, renderer_type, recipe, content_hash, version,
-                       status, effectiveness_score, reuse_count
+                       status, effectiveness_score, reuse_count{qa_col}
                 FROM visual_learning_objects
                 WHERE concept_key = %s
                   AND learning_objective_hash = %s
@@ -57,7 +64,7 @@ def find_reusable_vlo(
                   AND version >= %s
                 ORDER BY version DESC
                 LIMIT 1
-                """,
+                """.format(qa_col=", qa_verdict" if _qa_columns() else ""),
                 (concept_key, obj_hash, grade_band, modality, min_version),
             )
             row = cur.fetchone()
@@ -67,8 +74,8 @@ def find_reusable_vlo(
 _VLO_INSERT_SQL = """
     INSERT INTO visual_learning_objects
         (concept_key, learning_objective_hash, grade_band, modality,
-         pedagogical_role, renderer_type, recipe, content_hash, version, status)
-    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'active')
+         pedagogical_role, renderer_type, recipe, content_hash, version, status{extra_cols})
+    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s{extra_vals})
     ON CONFLICT (concept_key, learning_objective_hash, grade_band, modality, content_hash, version)
     DO UPDATE SET updated_at = now()
     RETURNING id
@@ -76,14 +83,23 @@ _VLO_INSERT_SQL = """
 
 
 def _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
-                pedagogical_role, renderer_type, recipe, version) -> str:
-    cur.execute(
-        _VLO_INSERT_SQL,
-        (
-            concept_key, objective_hash(learning_objective), grade_band, modality, pedagogical_role,
-            renderer_type, json.dumps(recipe), hash_text(json.dumps(recipe, sort_keys=True)), version,
-        ),
-    )
+                pedagogical_role, renderer_type, recipe, version, qa_verdict=None) -> str:
+    """qa_verdict is written on a NEW row only (EVE Phase 2: set at birth so a
+    VLO is never briefly servable before QA lands). On conflict with an
+    existing row the caller records the verdict separately. The column is
+    only named when a verdict is given, so this works before migration 028
+    while EVE_QA_ENABLED is off."""
+    status = "blocked" if qa_verdict == "rejected" else "active"
+    params = [
+        concept_key, objective_hash(learning_objective), grade_band, modality, pedagogical_role,
+        renderer_type, json.dumps(recipe), hash_text(json.dumps(recipe, sort_keys=True)), version, status,
+    ]
+    if qa_verdict is None:
+        sql = _VLO_INSERT_SQL.format(extra_cols="", extra_vals="")
+    else:
+        sql = _VLO_INSERT_SQL.format(extra_cols=", qa_verdict, qa_checked_at", extra_vals=", %s, now()")
+        params.append(qa_verdict)
+    cur.execute(sql, params)
     return cur.fetchone()["id"]
 
 
@@ -96,6 +112,7 @@ def create_active_vlo(
     renderer_type: str,
     recipe: dict,
     version: int = 1,
+    qa_verdict: str | None = None,
 ) -> str:
     """Insert a freshly-rendered VLO as immediately active — v1 has no async
     render/validate step (the recipe is already schema-validated by the
@@ -106,7 +123,7 @@ def create_active_vlo(
     with get_db() as conn:
         with conn.cursor() as cur:
             return _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
-                               pedagogical_role, renderer_type, recipe, version)
+                               pedagogical_role, renderer_type, recipe, version, qa_verdict)
 
 
 def create_active_vlo_with_asset(vlo: dict, asset: dict) -> str:
@@ -119,6 +136,7 @@ def create_active_vlo_with_asset(vlo: dict, asset: dict) -> str:
             vlo_id = _insert_vlo(
                 cur, vlo["concept_key"], vlo["learning_objective"], vlo["grade_band"], vlo["modality"],
                 vlo["pedagogical_role"], vlo.get("renderer_type"), vlo.get("recipe") or {}, vlo.get("version", 1),
+                vlo.get("qa_verdict"),
             )
             _insert_asset(cur, vlo_id, **asset)
             return vlo_id
@@ -210,7 +228,7 @@ def set_effectiveness_score(vlo_id: str, score: float) -> None:
             )
 
 
-def get_step_visual(journey_id: str, step_id: str) -> dict | None:
+def get_step_visual(journey_id: str, step_id: str, with_qa: bool = False) -> dict | None:
     """Read-only join of visual_plans -> visual_learning_objects -> (most
     recent active) visual_assets for the API layer (spec section 13). None
     means no plan exists yet for this step — the caller (endpoint)
@@ -228,6 +246,7 @@ def get_step_visual(journey_id: str, step_id: str) -> dict | None:
                 """
                 SELECT p.selected_strategy, p.execution_status,
                        v.id AS vlo_id, v.modality, v.renderer_type, v.recipe, v.pedagogical_role,
+                       v.status AS vlo_status, {qa_col}
                        a.external_url AS asset_url, a.asset_type AS asset_type,
                        a.attribution AS asset_attribution, a.license_type AS asset_license_type,
                        a.source_name AS asset_source_name
@@ -241,7 +260,7 @@ def get_step_visual(journey_id: str, step_id: str) -> dict | None:
                     LIMIT 1
                 ) a ON true
                 WHERE p.journey_id = %s AND p.step_id = %s
-                """,
+                """.format(qa_col="v.qa_verdict AS qa_verdict," if with_qa else "NULL AS qa_verdict,"),
                 (journey_id, step_id),
             )
             row = cur.fetchone()

@@ -1184,11 +1184,19 @@ def get_step_visual(journey_id: str, step_id: str, ctx: tuple = Depends(get_acti
     "pending" means content generation hasn't reached this step yet;
     "unavailable" means it was planned and no visual applies (NONE/TEXT_ONLY).
     """
+    from app.core.config import settings
+    from app.services.eve_qa_service import is_servable
+
     assert_can_read_journey(ctx[0], journey_id)
-    row = get_step_visual_row(journey_id, step_id)
+    qa_on = settings.EVE_QA_ENABLED
+    row = get_step_visual_row(journey_id, step_id, with_qa=qa_on)
     if row is None:
         return StepVisualResponse(journey_id=journey_id, step_id=step_id, status="pending")
-    if row["vlo_id"] is None:
+    # EVE QA: a blocked VLO, or one awaiting review, is never shown (text stays).
+    withheld = row["vlo_id"] is not None and (
+        row.get("vlo_status") == "blocked" or (qa_on and not is_servable(row.get("qa_verdict")))
+    )
+    if row["vlo_id"] is None or withheld:
         return StepVisualResponse(
             journey_id=journey_id, step_id=step_id, status="unavailable",
             strategy=row["selected_strategy"],
@@ -1201,6 +1209,39 @@ def get_step_visual(journey_id: str, step_id: str, ctx: tuple = Depends(get_acti
         asset_url=row["asset_url"], asset_type=row["asset_type"],
         attribution=row["asset_attribution"], license_type=row["asset_license_type"],
     )
+
+
+class VisualReportRequest(BaseModel):
+    vloId: str = Field(..., min_length=1, max_length=64)
+    reason: Literal["wrong", "confusing", "inappropriate", "broken", "other"]
+    note: Optional[str] = Field(None, max_length=500)
+
+
+@router.post(
+    "/{journey_id}/steps/{step_id}/visual/report",
+    status_code=202,
+    summary="Report a problem with a step's visual",
+)
+@limiter.limit("10/hour")
+def report_step_visual(
+    request: Request, journey_id: str, step_id: str, body: VisualReportRequest,
+    ctx: tuple = Depends(get_active_acting_uid),
+):
+    """EVE QA (blueprint 12.5): the visual is taken down at once and goes to
+    the admin review queue. Only the visual actually planned for this step
+    can be reported."""
+    from app.core.config import settings
+    from app.services.eve_qa_service import report_visual
+
+    uid, _ = ctx
+    assert_can_read_journey(uid, journey_id)
+    if not settings.EVE_QA_ENABLED:
+        return {"status": "disabled"}
+    row = get_step_visual_row(journey_id, step_id)
+    if row is None or row["vlo_id"] is None or str(row["vlo_id"]) != body.vloId:
+        raise HTTPException(status_code=404, detail={"error": "visual_not_found", "message": "No such visual on this step"})
+    report_visual(body.vloId, uid, body.reason, body.note)
+    return {"status": "reported"}
 
 
 @router.post(
