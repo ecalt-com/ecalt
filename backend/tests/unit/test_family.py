@@ -232,6 +232,10 @@ def test_start_card_verification_without_subscription_uses_stripe(client):
     assert resp.status_code == 200
     assert resp.json()["checkout_url"] == session.url
     mock_stripe.assert_called_once()
+    # Stripe removed `payment_method_types` from Checkout; sending it 400s in prod.
+    kwargs = mock_stripe.call_args.kwargs
+    assert "payment_method_types" not in kwargs
+    assert kwargs["allowed_payment_method_types"] == ["card"]
 
 
 def test_create_child_rejects_adults(client):

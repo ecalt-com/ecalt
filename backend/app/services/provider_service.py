@@ -4,6 +4,7 @@ Config is stored in ai_provider_config table so admins can switch live.
 """
 from typing import AsyncGenerator
 
+import logging
 import anthropic
 import openai as openai_lib
 
@@ -824,7 +825,12 @@ async def complete_text(
     user_content: str,
     max_tokens: int = 1024,
 ) -> tuple[str, int, int, int]:
-    """Single-turn, non-streaming completion. Returns (text, input_tokens, output_tokens, cached_input_tokens)."""
+    """Single-turn, non-streaming completion. Returns (text, input_tokens, output_tokens, cached_input_tokens).
+
+    `reasoning_effort` ("low"/"medium"/"high") is passed to GPT-5/GPT-6 models only. Their
+    reasoning tokens count against max_completion_tokens, so an unbounded budget can be
+    spent entirely on reasoning and return an empty answer (finish_reason="length")."""
+    reasoning_effort: str | None = None,
     cfg = get_config(interaction_type)
     provider, model = cfg["provider"], cfg["model"]
     from app.services.language_service import apply as apply_language, scale_tokens
@@ -841,11 +847,23 @@ async def complete_text(
                 oai_messages = [m for m in oai_messages if m["role"] != "system"]
             # max_completion_tokens is the current parameter; GPT-5/GPT-6
             # generation models reject the legacy max_tokens.
+            extra: dict = {}
+            if reasoning_effort and model.startswith(("gpt-5", "gpt-6")):
+                extra["reasoning_effort"] = reasoning_effort
             resp = await _get_openai().chat.completions.create(
-                model=model, messages=oai_messages, max_completion_tokens=max_tokens,
+                model=model, messages=oai_messages, max_completion_tokens=max_tokens, **extra,
             )
             in_tok = resp.usage.prompt_tokens if resp.usage else 0
             out_tok = resp.usage.completion_tokens if resp.usage else 0
+            finish = getattr(resp.choices[0], "finish_reason", None)
+            if finish == "length" or not (resp.choices[0].message.content or "").strip():
+                details = getattr(resp.usage, "completion_tokens_details", None) if resp.usage else None
+                logging.getLogger(__name__).warning(
+                    "complete_text truncated/empty interaction=%s model=%s finish=%s max=%d out=%s reasoning=%s",
+                    interaction_type, model, finish, max_tokens,
+                    resp.usage.completion_tokens if resp.usage else "?",
+                    getattr(details, "reasoning_tokens", "?"),
+                )
             cached_tok = 0
             if resp.usage and hasattr(resp.usage, "prompt_tokens_details") and resp.usage.prompt_tokens_details:
                 cached_tok = resp.usage.prompt_tokens_details.cached_tokens or 0

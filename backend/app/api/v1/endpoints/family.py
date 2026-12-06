@@ -728,7 +728,7 @@ def start_card_verification(child_uid: str, request: Request,
     try:
         session = stripe.checkout.Session.create(
             mode="setup",
-            payment_method_types=["card"],
+            allowed_payment_method_types=["card"],  # Stripe removed payment_method_types
             client_reference_id=uid,
             metadata={"purpose": "consent_verification", "child_uid": child_uid},
             success_url=f"{settings.FRONTEND_URL}/family?verify_session={{CHECKOUT_SESSION_ID}}&child={child_uid}",
