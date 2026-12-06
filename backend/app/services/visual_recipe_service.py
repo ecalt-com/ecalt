@@ -11,6 +11,7 @@ import logging
 
 from app.models.visual_recipe_schemas import validate_recipe
 from app.services.ai_service import _loads_ai_json
+from app.services import eve_cost_governor_service
 from app.services.provider_service import complete_text
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,8 @@ async def generate_recipe(pattern: str, step_title: str, content: str, visual_de
     # ai_service.warm_journey_steps() already uses for step content.
     for attempt in (1, 2):
         try:
-            raw, _, _, _ = await complete_text("visual_recipe", system, user, max_tokens=700)
+            raw, in_tok, out_tok, _ = await complete_text("visual_recipe", system, user, max_tokens=700)
+            await eve_cost_governor_service.record_text_spend("A", "visual_recipe", in_tok, out_tok)
             data = _loads_ai_json(raw)
             validated = validate_recipe(pattern, data)
             return validated.model_dump(by_alias=True)

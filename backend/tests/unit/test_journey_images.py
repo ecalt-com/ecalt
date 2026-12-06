@@ -88,9 +88,9 @@ class TestGenerateHeroImage:
         fake_resp.data = [MagicMock(b64_json="aGVsbG8=")]  # "hello"
         client = MagicMock()
         client.images.generate = AsyncMock(return_value=fake_resp)
-        with patch("app.services.image_service.get_config",
+        with patch("app.services.provider_service.get_config",
                    return_value={"provider": "openai", "model": "gpt-image-1-mini", "style_prompt": ""}), \
-             patch("app.services.image_service._get_openai", return_value=client):
+             patch("app.services.provider_service._get_openai", return_value=client):
             data, model, content_type = await generate_hero_image(SAMPLE_JOURNEYS[0])
         assert data == b"hello"
         assert model == "gpt-image-1-mini"
@@ -106,9 +106,9 @@ class TestGenerateHeroImage:
         fake_resp.data = [MagicMock(b64_json="aGVsbG8=")]
         client = MagicMock()
         client.images.generate = AsyncMock(return_value=fake_resp)
-        with patch("app.services.image_service.get_config",
+        with patch("app.services.provider_service.get_config",
                    return_value={"provider": "openai", "model": "dall-e-3", "style_prompt": ""}), \
-             patch("app.services.image_service._get_openai", return_value=client):
+             patch("app.services.provider_service._get_openai", return_value=client):
             _, _, content_type = await generate_hero_image(SAMPLE_JOURNEYS[0])
         assert content_type == "image/png"
         kwargs = client.images.generate.call_args.kwargs

@@ -14,6 +14,7 @@ import logging
 
 from app.models.visual_schemas import VisualPlan, visual_plan_text_only
 from app.services.ai_service import _loads_ai_json
+from app.services import eve_cost_governor_service
 from app.services.provider_service import complete_text
 
 logger = logging.getLogger(__name__)
@@ -174,7 +175,8 @@ async def plan_visual(
 
     try:
         user_prompt = build_user_prompt(step_title, content, learning_objective, age_group, difficulty)
-        raw, _, _, _ = await complete_text("visual_planner", _SYSTEM_PROMPT, user_prompt, max_tokens=600)
+        raw, in_tok, out_tok, _ = await complete_text("visual_planner", _SYSTEM_PROMPT, user_prompt, max_tokens=600)
+        await eve_cost_governor_service.record_text_spend("A", "visual_planner", in_tok, out_tok)
         data = _normalize_plan_data(_loads_ai_json(raw))
         return VisualPlan(**data)
     except Exception:

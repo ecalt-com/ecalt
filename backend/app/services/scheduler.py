@@ -1419,6 +1419,20 @@ async def _school_offboarding_dispatch() -> None:
         logger.error("school_offboarding_dispatch failed: %s", e)
 
 
+async def _eve_global_spend_check() -> None:
+    """EVE (plans/eve-visual-engine Phase 1): stop generated images (tier T2)
+    while total AI spend is over the global % of revenue, lift it once back under."""
+    try:
+        from app.core.config import settings
+        if not settings.EVE_COST_GOVERNOR_ENABLED:
+            return
+        from app.services.eve_cost_governor_service import run_global_check
+        status = await run_global_check()
+        logger.info("eve_global_spend_check: %s", status)
+    except Exception as e:
+        logger.error("eve_global_spend_check failed: %s", e)
+
+
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
 def setup_scheduler() -> AsyncIOScheduler:
@@ -1448,6 +1462,7 @@ def setup_scheduler() -> AsyncIOScheduler:
         (_prune_cache_invalidations,   "cron", {"hour": 4, "minute": 58},  "prune_cache_invalidations"),
         (_school_offboarding_dispatch, "cron", {"hour": 4, "minute": 40},  "school_offboarding_dispatch"),
         (_school_jobs_health,          "cron", {"minute": "*/15"},         "school_jobs_health"),
+        (_eve_global_spend_check,      "cron", {"hour": "*/6", "minute": 5}, "eve_global_spend_check"),
     ]
     for func, trigger, kwargs, job_id in jobs:
         scheduler.add_job(func, trigger, id=job_id, replace_existing=True, **kwargs)

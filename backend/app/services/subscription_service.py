@@ -695,13 +695,14 @@ def record_image_usage(
     model: str,
     count: int = 1,
     interaction_type: str = "journey_image",
+    quality: str | None = None,
 ) -> None:
     """Debit generated images against the same monthly budget as tokens.
 
     Images have no token counts — only a flat per-image cost — so token columns
     get zeros and estimated_cost_cents carries the whole charge.
     """
-    cost_cents = cost_for_images(model, count)
+    cost_cents = cost_for_images(model, count, quality)
     period_start = date.today().replace(day=1)
     try:
         with get_db() as conn:

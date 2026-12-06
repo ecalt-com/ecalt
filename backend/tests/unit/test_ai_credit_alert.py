@@ -142,6 +142,14 @@ def test_visual_image_failure_alerts_on_credit_exhaustion(monkeypatch):
     sent = AsyncMock()
     monkeypatch.setattr(ai_alert_service, "alert_credits_exhausted", sent)
     monkeypatch.setattr(vis, "images_enabled", lambda: True)
-    monkeypatch.setattr(vis, "generate_visual_image", AsyncMock(side_effect=RuntimeError(OPENAI_EXHAUSTED)))
+    # The alert now fires in provider_service.generate_image (the only image
+    # entry point), so fail at the SDK client rather than above it.
+    from unittest.mock import MagicMock
+    from app.services import provider_service
+    client = MagicMock()
+    client.images.generate = AsyncMock(side_effect=RuntimeError(OPENAI_EXHAUSTED))
+    monkeypatch.setattr(provider_service, "_get_openai", lambda: client)
+    monkeypatch.setattr(provider_service, "get_config", lambda _t: {"provider": "openai", "model": "gpt-image-1-mini"})
+    monkeypatch.setattr(vis, "get_config", lambda _t: {"provider": "openai", "model": "gpt-image-1-mini"})
     assert asyncio.run(vis.generate_step_visual("a diagram", None)) is None
     assert sent.await_count == 1

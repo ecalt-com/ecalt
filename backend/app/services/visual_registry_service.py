@@ -64,6 +64,29 @@ def find_reusable_vlo(
             return dict(row) if row else None
 
 
+_VLO_INSERT_SQL = """
+    INSERT INTO visual_learning_objects
+        (concept_key, learning_objective_hash, grade_band, modality,
+         pedagogical_role, renderer_type, recipe, content_hash, version, status)
+    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'active')
+    ON CONFLICT (concept_key, learning_objective_hash, grade_band, modality, content_hash, version)
+    DO UPDATE SET updated_at = now()
+    RETURNING id
+"""
+
+
+def _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
+                pedagogical_role, renderer_type, recipe, version) -> str:
+    cur.execute(
+        _VLO_INSERT_SQL,
+        (
+            concept_key, objective_hash(learning_objective), grade_band, modality, pedagogical_role,
+            renderer_type, json.dumps(recipe), hash_text(json.dumps(recipe, sort_keys=True)), version,
+        ),
+    )
+    return cur.fetchone()["id"]
+
+
 def create_active_vlo(
     concept_key: str,
     learning_objective: str,
@@ -80,26 +103,25 @@ def create_active_vlo(
     (which includes `version`) makes this idempotent: a concurrent request
     for the same concept+objective+grade+modality+recipe+version reuses the
     same row instead of racing to create duplicates."""
-    obj_hash = objective_hash(learning_objective)
-    c_hash = hash_text(json.dumps(recipe, sort_keys=True))
     with get_db() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO visual_learning_objects
-                    (concept_key, learning_objective_hash, grade_band, modality,
-                     pedagogical_role, renderer_type, recipe, content_hash, version, status)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'active')
-                ON CONFLICT (concept_key, learning_objective_hash, grade_band, modality, content_hash, version)
-                DO UPDATE SET updated_at = now()
-                RETURNING id
-                """,
-                (
-                    concept_key, obj_hash, grade_band, modality, pedagogical_role,
-                    renderer_type, json.dumps(recipe), c_hash, version,
-                ),
+            return _insert_vlo(cur, concept_key, learning_objective, grade_band, modality,
+                               pedagogical_role, renderer_type, recipe, version)
+
+
+def create_active_vlo_with_asset(vlo: dict, asset: dict) -> str:
+    """Create an asset-backed VLO and its asset in ONE transaction (EVE
+    Phase 0 finding F2: two retrieved_image VLOs were left with no asset, so
+    they rendered nothing). `vlo` holds create_active_vlo's arguments,
+    `asset` holds create_visual_asset's (minus vlo_id). Returns the VLO id."""
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            vlo_id = _insert_vlo(
+                cur, vlo["concept_key"], vlo["learning_objective"], vlo["grade_band"], vlo["modality"],
+                vlo["pedagogical_role"], vlo.get("renderer_type"), vlo.get("recipe") or {}, vlo.get("version", 1),
             )
-            return cur.fetchone()["id"]
+            _insert_asset(cur, vlo_id, **asset)
+            return vlo_id
 
 
 def record_vlo_reuse(vlo_id: str) -> None:
@@ -111,43 +133,72 @@ def record_vlo_reuse(vlo_id: str) -> None:
             )
 
 
-def create_visual_asset(
-    vlo_id: str,
-    asset_type: str,
-    status: str = "active",
-    storage_key: str | None = None,
-    external_url: str | None = None,
-    source_type: str | None = None,
-    source_name: str | None = None,
-    license_type: str | None = None,
-    license_url: str | None = None,
-    attribution: str | None = None,
-    commercial_use_allowed: bool | None = None,
-    modification_allowed: bool | None = None,
-    width: int | None = None,
-    height: int | None = None,
-    file_size_bytes: int | None = None,
-) -> str:
+_ASSET_COLUMNS = (
+    "asset_type", "storage_key", "external_url", "source_type", "source_name",
+    "license_type", "license_url", "attribution", "commercial_use_allowed",
+    "modification_allowed", "width", "height", "file_size_bytes", "status",
+    # Provenance (EVE blueprint 4.8, migration 027)
+    "prompt_hash", "model_version", "cost_cents", "qa_verdict", "expires_at", "ai_generated", "track",
+)
+_ASSET_DEFAULTS = {"status": "active", "ai_generated": False, "track": "A"}
+
+
+def _insert_asset(cur, vlo_id: str, **fields) -> str:
+    unknown = set(fields) - set(_ASSET_COLUMNS)
+    if unknown:
+        raise ValueError(f"unknown visual_assets columns: {sorted(unknown)}")
+    if "asset_type" not in fields:
+        raise ValueError("asset_type is required")
+    values = {**_ASSET_DEFAULTS, **fields}
+    cols = ["vlo_id"] + [c for c in _ASSET_COLUMNS if c in values]
+    params = [vlo_id] + [values[c] for c in cols[1:]]
+    cur.execute(
+        f"INSERT INTO visual_assets ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) RETURNING id",
+        params,
+    )
+    return cur.fetchone()["id"]
+
+
+def create_visual_asset(vlo_id: str, asset_type: str, **fields) -> str:
     """Attach a retrieved or generated asset to a VLO (spec section 6.2,
-    shared by Phase 5 retrieval and Phase 6 generation)."""
+    shared by Phase 5 retrieval and Phase 6 generation). Column names in
+    `fields` are whitelisted by _ASSET_COLUMNS."""
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            return _insert_asset(cur, vlo_id, asset_type=asset_type, **fields)
+
+
+def get_asset_provenance(asset_id: str) -> dict | None:
+    """Everything known about where an asset came from (blueprint 4.8):
+    licence, model, prompt hash, cost, QA verdict, and the VLO and plans
+    that use it."""
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO visual_assets
-                    (vlo_id, asset_type, storage_key, external_url, source_type, source_name,
-                     license_type, license_url, attribution, commercial_use_allowed,
-                     modification_allowed, width, height, file_size_bytes, status)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING id
+                SELECT a.id, a.vlo_id, a.asset_type, a.external_url, a.storage_key, a.source_type,
+                       a.source_name, a.license_type, a.license_url, a.attribution,
+                       a.commercial_use_allowed, a.modification_allowed, a.prompt_hash,
+                       a.model_version, a.cost_cents, a.qa_verdict, a.expires_at, a.ai_generated,
+                       a.track, a.status, a.created_at,
+                       v.concept_key, v.modality, v.grade_band, v.version AS vlo_version, v.reuse_count
+                  FROM visual_assets a
+                  JOIN visual_learning_objects v ON v.id = a.vlo_id
+                 WHERE a.id = %s
                 """,
-                (
-                    vlo_id, asset_type, storage_key, external_url, source_type, source_name,
-                    license_type, license_url, attribution, commercial_use_allowed,
-                    modification_allowed, width, height, file_size_bytes, status,
-                ),
+                (asset_id,),
             )
-            return cur.fetchone()["id"]
+            row = cur.fetchone()
+            if not row:
+                return None
+            result = dict(row)
+            cur.execute(
+                "SELECT journey_id, step_id, selected_strategy, planner_model, created_at "
+                "FROM visual_plans WHERE vlo_id = %s ORDER BY created_at DESC LIMIT 50",
+                (row["vlo_id"],),
+            )
+            result["used_by_plans"] = [dict(r) for r in cur.fetchall()]
+            return result
 
 
 def set_effectiveness_score(vlo_id: str, score: float) -> None:

@@ -569,9 +569,16 @@ COST_PER_TOKEN: dict[str, dict[str, float]] = {
 # requests for that model). Images bypass token accounting entirely, so they
 # get their own flat-rate table.
 COST_PER_IMAGE: dict[str, float] = {
-    "gpt-image-1-mini": 0.9,   # medium quality
+    "gpt-image-1-mini": 1.1,   # medium quality — $0.011 per OpenAI model page (verified 2026-12-06)
     "gpt-image-1":      4.2,   # medium quality
     "dall-e-3":         4.0,   # standard quality
+}
+
+# Per-quality overrides (cents per 1024x1024 image). Falls back to
+# COST_PER_IMAGE (the medium price) when a model/quality pair is missing,
+# which over-costs rather than under-costs.
+COST_PER_IMAGE_BY_QUALITY: dict[str, dict[str, float]] = {
+    "gpt-image-1-mini": {"low": 0.5, "medium": 1.1},
 }
 
 # ── Lazy clients ──────────────────────────────────────────────────────────────
@@ -803,8 +810,12 @@ def cost_for_tokens(model: str, input_tokens: int, output_tokens: int) -> float:
     return (input_tokens * rates["input"]) + (output_tokens * rates["output"])
 
 
-def cost_for_images(model: str, count: int = 1) -> float:
+def cost_for_images(model: str, count: int = 1, quality: str | None = None) -> float:
     """Return estimated cost in cents for generated images."""
+    if quality:
+        per_quality = COST_PER_IMAGE_BY_QUALITY.get(model, {}).get(quality)
+        if per_quality is not None:
+            return per_quality * count
     return COST_PER_IMAGE.get(model, 4.2) * count
 
 
@@ -814,6 +825,50 @@ async def _maybe_alert_credits(provider: str, error: Exception) -> None:
     from app.services.ai_alert_service import alert_credits_exhausted, is_credit_exhaustion
     if is_credit_exhaustion(error):
         await alert_credits_exhausted(provider, error)
+
+
+# ── Images and moderation ─────────────────────────────────────────────────────
+# Feature code must not touch SDK clients (EVE blueprint rule; enforced by
+# tests/unit/test_provider_boundary.py). These are the only entry points.
+
+async def generate_image(
+    interaction_type: str,
+    prompt: str,
+    size: str = "1024x1024",
+    quality: str = "medium",
+) -> tuple[bytes, str, str]:
+    """Generate one image with the model configured for `interaction_type`.
+    Returns (bytes, model, content_type). Raises on failure (after firing the
+    credit-exhaustion alert when relevant)."""
+    import base64
+
+    cfg = get_config(interaction_type)
+    model = cfg["model"]
+    kwargs: dict = {"model": model, "prompt": prompt, "size": size, "n": 1}
+    if model.startswith("gpt-image"):
+        # gpt-image-* always returns b64 and supports native webp output.
+        kwargs["quality"] = quality
+        kwargs["output_format"] = "webp"
+        content_type = "image/webp"
+    else:
+        kwargs["response_format"] = "b64_json"
+        content_type = "image/png"
+    try:
+        resp = await _get_openai().images.generate(**kwargs)
+    except Exception as e:
+        await _maybe_alert_credits("openai", e)
+        raise
+    b64 = resp.data[0].b64_json
+    if not b64:
+        raise ValueError("image API returned no b64 payload")
+    return base64.b64decode(b64), model, content_type
+
+
+async def moderate(inputs: str | list) -> object:
+    """OpenAI moderation (omni-moderation-latest; free, text and images).
+    Returns the first result object (has .flagged and .categories)."""
+    resp = await _get_openai().moderations.create(model="omni-moderation-latest", input=inputs)
+    return resp.results[0]
 
 
 # ── Non-streaming completion ──────────────────────────────────────────────────

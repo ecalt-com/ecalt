@@ -132,9 +132,8 @@ async def moderate_non_english(question: str) -> tuple[bool, str]:
     if not settings.OPENAI_API_KEY:
         return True, ""
     try:
-        from app.services.provider_service import _get_openai
-        resp = await _get_openai().moderations.create(model="omni-moderation-latest", input=question[:1000])
-        categories = resp.results[0].categories
+        from app.services.provider_service import moderate
+        categories = (await moderate(question[:1000])).categories
         if any(getattr(categories, name, False) for name in _MODERATION_BLOCKING_CATEGORIES):
             return False, _REFUSAL
     except Exception:

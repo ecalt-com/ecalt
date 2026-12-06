@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     VISUAL_VIDEO_GENERATION_ENABLED: bool = False
     VISUAL_TELEMETRY_ENABLED: bool = False
 
+    # EVE cost governor (plans/eve-visual-engine, Phase 1). Off: no ledger
+    # reads or writes, no caps, no kill switches — spending behaves exactly as
+    # before. Needs migration 027_eve_cost_governor.sql before turning on.
+    EVE_COST_GOVERNOR_ENABLED: bool = False
+
     # Schools (plans/school-courses). Off: every /schools, /school-invites,
     # /school-login and /admin/schools route returns 404. Turning it on creates nothing — schools
     # only exist once an ECALT admin creates one.

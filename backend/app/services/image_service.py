@@ -5,14 +5,13 @@ emoji icon, so no failure in this module may ever surface to the learner.
 Disabled entirely unless SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set.
 """
 
-import base64
 import logging
 
 import httpx
 
 from app.core.config import settings
 from app.models.schemas import Journey
-from app.services.provider_service import _get_openai, get_config
+from app.services.provider_service import generate_image
 
 logger = logging.getLogger(__name__)
 
@@ -58,28 +57,7 @@ def images_enabled() -> bool:
 
 async def generate_hero_image(journey: Journey) -> tuple[bytes, str, str]:
     """Generate a hero image; returns (bytes, model, content_type). Raises on failure."""
-    cfg = get_config("journey_image")
-    model = cfg["model"]
-    client = _get_openai()
-    kwargs: dict = {
-        "model": model,
-        "prompt": _hero_prompt(journey),
-        "size": _IMAGE_SIZE,
-        "n": 1,
-    }
-    if model.startswith("gpt-image"):
-        # gpt-image-* always returns b64 and supports native webp output.
-        kwargs["quality"] = _IMAGE_QUALITY
-        kwargs["output_format"] = "webp"
-        content_type = "image/webp"
-    else:
-        kwargs["response_format"] = "b64_json"
-        content_type = "image/png"
-    resp = await client.images.generate(**kwargs)
-    b64 = resp.data[0].b64_json
-    if not b64:
-        raise ValueError("image API returned no b64 payload")
-    return base64.b64decode(b64), model, content_type
+    return await generate_image("journey_image", _hero_prompt(journey), size=_IMAGE_SIZE, quality=_IMAGE_QUALITY)
 
 
 async def upload_journey_image(journey_id: str, data: bytes, content_type: str = "image/webp") -> str:

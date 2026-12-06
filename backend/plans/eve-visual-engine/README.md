@@ -1,0 +1,232 @@
+# EVE (ECALT Visual Engine) — Gap Analysis and Plan
+
+**Source:** `ECALT Visual Engine (EVE) — CTO Blueprint v1.0.pdf` (4 Dec 2026, sections 0–12 only; the PDF ends at 12.6, so the blueprint's Section 15 build order and Phase 0 definitions are missing).
+**Compared against:** this repo as of 2026-12-06 (FastAPI + Supabase Postgres + Railway; Vite/React frontend on Vercel).
+**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phase 1 implemented on `feature/dev` behind `EVE_COST_GOVERNOR_ENABLED=false`; migration 027 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
+
+| Phase | Status |
+|---|---|
+| 0 Verify, measure, decide | Done |
+| 1 Cost governor + provenance | Implemented, flag off, migration 027 pending |
+| 2 QA service | Next |
+| 3–8 | Not started |
+
+---
+
+## 1. Headline findings
+
+1. **The blueprint targets a stack ECALT does not run.** It assumes TypeScript, Lambda, Step Functions, DynamoDB, S3, CloudFront and `ai.ts`/`db.ts`/`storage.ts`. ECALT is Python/FastAPI on Railway with Supabase Postgres and Supabase Storage. The blueprint's *architecture* maps cleanly; its *infrastructure* does not. Decision D1 below.
+2. **Track A is about 60% already built** as the Visual Intelligence Layer (`visual_*` services, migrations 010–012, ten native renderers, Wikimedia retrieval, image gateway, telemetry). EVE Track A is mostly an extension of that, not a new build.
+3. **Track B (Reach Content) does not exist at all.** There is no trend ingestion, no pack generation, no approval bot, no publisher. This is the bulk of new work.
+4. **Several blueprint rules conflict with the repo or with existing decisions** (section 4).
+5. **The blueprint is not self-consistent in places** (section 5) and has a lot of unverified `[VERIFY]` facts that must be checked before anything depends on them.
+
+---
+
+## 2. Concept mapping: blueprint to repo
+
+| Blueprint component | Repo equivalent | Status |
+|---|---|---|
+| Brief Service (`VisualBrief`) | `visual_planner_service` (`VisualPlan`) | Partial. Plan has pattern, modality, `generationAllowed`; no `factual`, `aspect`, `textOverlay`, `freshnessEpoch`, `budgetCapUsd`, `sourceFacts`, `safety` |
+| Visual Router, tiers T0–T5 | `visual_router_service` (NATIVE_RENDER, RETRIEVE, GENERATE_IMAGE, GENERATE_VIDEO) | Partial. Maps to T0, T1, T2, and a stub for T4. No T3 motion, no T5, no capability-fit scoring, no cost reservation, no escalation/retry ladder |
+| Renderer fleet (Remotion, Fargate) | Frontend React renderers (10 patterns, client-side) | Different model. Today every visual is rendered in the browser from a JSON recipe. EVE wants server-rendered SVG/MP4 |
+| Asset registry and ledger | `visual_learning_objects`, `visual_assets`, `visual_plans`, `visual_events` | Partial. License fields exist. Missing: prompt hash, model version, cost per asset, QA verdict, TTL, usage count |
+| QA service (6 gates) | None. Only schema validation of recipes plus content_filter | **Gap** |
+| Cost Governor | `provider_service.check_budget` / `record_image_usage` (per user) | Partial. No per-track/per-tier daily caps, no atomic reserve, no circuit breakers, no 50/80/100% alerts. (`ai_alert_service` covers credit exhaustion only) |
+| Provider adapters by capability | `provider_service` (model config in `ai_provider_config`) | Partial. Text/image providers exist; no capability-typed registry, no free-tier admission filter, no region rule |
+| Freshness layer | `cache_invalidations` (024), `knowledge_service` | **Gap.** No per-topic daily freshness doc, no `fact_deps` |
+| Atoms (explanation tiers, analogies, misconceptions, question pool) | Step content, quizzes, review items | Partial overlap. Not keyed by `concept#level#lang#epoch` |
+| Concept graph (about 300 nodes per topic) | `concept_key` on VLOs only | **Gap.** No curriculum graph |
+| T0 template catalogue (11 templates) | 10 native patterns (process_flow, cycle, comparison, timeline, hierarchy, ...) | Partial. Missing: scale-compare, trajectory, plot, cutaway, number-line, equation-reveal, compare-slider, map-overlay, stick-explainer, music-notation. Existing patterns (process_flow, cause_effect, ...) are not in the blueprint list |
+| Learner controls and rate limits | None | **Gap** |
+| TTS, captions, subtitles | `language_service`; no TTS | **Gap** |
+| Track B pipeline, scoring, packs, approval bot, publisher hub, A/B bandit, analytics loop | Notification pipeline and `copy_generator` (emails/WhatsApp to existing users only) | **Gap, entirely new** |
+| Provenance endpoint `GET /provenance/{id}` | None | Gap (small) |
+| Kill switches, gate levels G0–G4 | Feature flags in `config.py` (env-based, redeploy to change) | Partial. Need DB-backed switches reachable from the approver bot |
+
+---
+
+## 3. What is already done and should not be rebuilt
+
+- Planner, registry, router, orchestrator, fallback chain, recipe schemas (10 patterns), versioned VLO reuse, telemetry, Wikimedia Commons retrieval with license gating, image generation gateway with `visual-assets` bucket, admin diagnostic endpoint.
+- Live on prod since 2026-08-31 (native render, retrieval, telemetry). Image generation is verified end to end via the admin endpoint.
+- Frontend renderers and `ImageRenderer`.
+
+EVE Phase A work must extend these and keep the existing flags and behaviour intact.
+
+---
+
+## 4. Conflicts with existing repo rules or decisions
+
+| # | Blueprint says | Repo reality | Proposed resolution |
+|---|---|---|---|
+| C1 | Stack: TS, Lambda, DynamoDB, S3, CloudFront | Python, Railway, Supabase | **D1: keep our stack.** Postgres tables, Supabase Storage, APScheduler/queue. Only the GPU/Remotion rendering needs a new runtime |
+| C2 | "Feature code never imports a provider SDK; every model call through `ai.ts`" | `provider_service` is the existing choke point, but `image_service`/`visual_image_service` use `_get_openai` directly | Treat `provider_service` as the `ai.ts` equivalent; add a lint/test gate; route image/video through it |
+| C3 | "40% AI-spend revenue cap enforced atomically in code" | Verified: only per-user `check_budget` exists; no company-wide cap in code | Build it in Phase 1 (section 6.1) |
+| C4 | Free-tier image providers (Cloudflare FLUX, Hugging Face) are fine for Track A | Track A audience includes minors; Section 5.7 says only sanitised concept intent goes out. Free tiers may train on prompts | Admission filter must be code-enforced; keep OpenAI image path as the paid fallback; legal review of ToS |
+| C5 | Default text model "GPT-6 Luna", price $0.10/$0.50 per M | Repo's configured models are `gpt-4.1-nano/mini`, plus schools pinned to `gpt-6` (see schools memory); pricing unverified | Use whatever `provider_service` is configured with; do not hardcode Luna |
+| C6 | Retrieval from Wikimedia/NASA/Openverse for all learners | Wikimedia retrieval is deliberately gated off for `kids`/`teens` (no SafeSearch equivalent) | Keep the gate. NASA/ESA are curated and could be allowed for minors; Openverse not without moderation |
+| C7 | Minors default to stricter safety profile | Matches family-profiles design; but a vision moderation gate does not exist | Build in QA service before enabling any generative path for minors |
+| C8 | Track B "never targets minors"; adults only | Consistent with the consent work (parental accounts, profiles v2) | Add to QA checklist; keep kid-profile data out of packs entirely |
+| C9 | Prod DB writes | Prod migrations are hand-applied (`run_migrations.py --file`); local dev uses dev Supabase | All EVE migrations follow that process; ask before touching prod |
+| C10 | Local environment | Local dev shares prod notification infra and once double-sent emails | Track B publisher must be hard-disabled outside prod (`SCHEDULER_ENABLED`-style guard, per-platform kill switches default off) |
+
+---
+
+## 5. Problems and ambiguities inside the blueprint
+
+1. **Section 15 is missing** (build order, phases, acceptance tests, "Phase 0" measurements). We must define these ourselves (section 7 below) or get the rest of the document.
+2. **Two ladders disagree.** Router (4.3) says the lowest tier whose fit passes wins; the Track A ladder (5.4) says retrieve, T0, T1, T2, T3, T4. Retrieval from our own asset table is a separate step before the router. Unify into one documented order.
+3. **Sora 2 shutdown (24 Sep 2026), Veo/Wan/Kling prices, LTX and Hunyuan licence thresholds, Cloudflare Neuron limits, GPT-6 Luna pricing, IndiaAI subsidy eligibility** are all `[VERIFY]` and none can be assumed.
+4. **"Never bake text into pixels"** is right but conflicts with generative stills that include labels. QA must reject text artefacts; prompts must forbid text (blueprint says so; needs a test).
+5. **WhatsApp Channel and TikTok publishing** may not have official automation; blueprint admits this. Plan assumes manual fallback.
+6. **X, Instagram, YouTube** quotas and review requirements are listed with contradictory figures (YouTube 1,600 vs 100 units). Phase 0 must read the current docs.
+7. **Human approval via Telegram** adds a new external dependency and a new secret surface. Need a decision on who the approver(s) are and a second approver for medium-sensitivity packs.
+8. **Legal/ownership questions the PDF raises but does not answer:** founder-voice posts "checked against any employer outside-business policy"; EU AI Act labelling; AI-content labels per platform; DPDP implications of analytics.
+9. **Cost sketches are `[ESTIMATE]`.** Nothing is measured. Phase 0 must measure real cost per learner and per pack before any caps are set.
+
+---
+
+## 6. Decisions (recorded 2026-12-06)
+
+| ID | Decision | Outcome |
+|---|---|---|
+| D1 | Stack | **Keep Python/FastAPI/Supabase/Railway.** Remotion/ffmpeg render worker only if video is ever built |
+| D2 | Scope order | **Track A first.** Track B starts after Phase 5 |
+| D3 | Server vs client rendering | Client-side recipes for T0; server render only for video and Track B images (recommendation accepted by default) |
+| D4 | Free-tier image providers | Never for learner traffic; Track B marketing assets only after ToS review (default) |
+| D5 | Track B approval surface | **Admin page** (existing admin auth); Telegram quick-approve later |
+| D6 | v1 platforms | **Telegram, LinkedIn, Facebook Page.** Others deferred |
+| D7 | Budget and cap | **Best scenario proposed in section 6.1; needs your sign-off on the three numbers marked (you)** |
+| D8 | Blueprint Sections 13-15 | **Not available.** Section 7 phases and acceptance tests replace them |
+
+### 6.1 Budget scenario (proposal)
+
+**Finding:** the "40% AI-spend revenue cap" is not enforced anywhere in the backend today. What exists is a per-user budget (`token_budget_cents`) per plan, e.g. Individual $10 price / $7.60 budget (76%), Student $5 / $3.60 (72%), Family $30 / $15.60 (52%), Free trial $0.20 flat. Those are per-user ceilings, not a company-wide revenue cap. So EVE needs its own cap and it should sit *on top of* the per-user checks, not replace them.
+
+**Design: three nested limits, all enforced by the atomic reserve in the cost governor (Phase 1).**
+
+1. **Per-learner (existing, unchanged).** `check_budget` / `record_image_usage`. Generated stills count against the learner's budget as they do for hero images today.
+2. **EVE pool cap (you):** a monthly ceiling for all EVE-attributed spend, defined as a share of trailing-30-day revenue, with an absolute floor so it works while revenue is small.
+   `eve_monthly_cap = max(FLOOR, SHARE x revenue_30d)`. Proposed: **SHARE = 5%**, **FLOOR = $50/month** (you to confirm both). Daily cap = monthly / 30, with a 2x burst allowance and a rolling carry-over of unused days.
+3. **Track B fixed allowance (you):** its own cap, never above 30% of the EVE pool. Proposed **$15/month** to start (text generation for 1-3 packs a day costs cents; the figure is mostly headroom for T2 stills).
+4. **Global company cap:** keep the blueprint's 40% rule as an alarm-and-throttle on *total* AI spend / revenue_30d across everything (chat, journeys, schools, EVE), because that is the number the business actually cares about. Phase 0 defines how revenue is read (Stripe and Razorpay, INR converted) and Phase 1 enforces it. Until revenue data is wired, use the floor only.
+
+**Per-tier daily caps inside the EVE pool (starting values, tune after Phase 0 measurement):**
+
+| Tier | Share of daily EVE cap | Why |
+|---|---|---|
+| T0 code, T1 stock | uncapped (near-zero cost) | The default path |
+| T2 generated still | 60% | Main variable cost; images are about 0.9 to 4.2 cents each at current config |
+| T3 motion | uncapped (compute only) | Client-side |
+| T4/T5 video | 0% until Phase 8 | Not built |
+| Track B | separate fixed allowance above | Isolated so marketing can never starve learners |
+
+**Degradation order at 80/100% of any cap:** stop T2 first, then new atom generation, then planner plus recipe calls for uncached steps. T0 renders of already-planned recipes and all cached assets keep working. At 100% the system serves text only and alerts the admin through the existing Brevo path.
+
+**Why this is the best fit now:** it protects learners (per-user budgets untouched), isolates growth content, scales with revenue instead of a guessed constant, and every number lives in a DB config row so it can change without a deploy.
+
+**To sign off (you):** SHARE (5%), FLOOR ($50), Track B allowance ($15/month). Phase 0 will replace guesses with measured spend before any of them go live.
+
+---
+
+## 7. Phased plan
+
+Each phase has acceptance tests. Do not start a phase before the previous gate passes. Every feature gets a Playwright E2E on dev (standing rule), tested in dark mode.
+
+### Phase 0 — Verify, measure, decide (no product code)
+- Resolve D1–D8.
+- Create `docs/eve/verification-log.md`; check every `[VERIFY]` item against the provider's own docs and log the date. Priority: OpenAI image pricing, the configured text model prices, Cloudflare Workers AI free limits and ToS (training on prompts), Wikimedia/NASA licence terms, platform posting APIs (LinkedIn, Facebook, Telegram first).
+- Measure from prod data: visuals per step, share of steps by strategy (`visual_plans`), cost per generated image, cache hit rate (`visual_events`), current monthly AI spend vs revenue.
+- Define the revenue source for the global cap (C3, section 6.1) and confirm the three budget numbers.
+- Spike: Remotion rendering of one T0 template to SVG/MP4 in a container; time and cost.
+- **Gate:** decisions recorded, verification log has the first batch, a measured baseline exists.
+
+### Phase 1 — Cost Governor + provenance (Track A foundation, low risk)
+- Migration 027: `eve_spend_ledger` (date, track, tier, amount, count) with an atomic reserve (`INSERT ... ON CONFLICT DO UPDATE ... WHERE spent + x <= cap`), `eve_kill_switches`, and extra columns on `visual_assets` (`prompt_hash`, `model_version`, `cost_usd`, `qa_verdict`, `expires_at`, `ai_generated`).
+- `eve_cost_governor_service`: `reserve()`, `commit()`, per-track and per-tier caps, circuit breaker per provider (error rate over 5 minutes), alerts at 50/80/100% through the existing Brevo admin alert path (`ai_alert_service`).
+- Route existing image generation through it (no behaviour change when caps are not hit).
+- `GET /api/v1/admin/provenance/{asset_id}`.
+- Lint/unit test that feature modules do not import provider SDKs directly (C2).
+- **Acceptance:** concurrent-reserve test cannot overspend; breaker trips and recovers; existing visual tests stay green (546+); 100% cap degrades to T0 only.
+
+**Phase 1 as built (2026-12-06):**
+- `../migrations/027_eve_cost_governor.sql`: `eve_budget_config` (seeded with the section 6.1 numbers), `eve_spend_ledger`, `eve_kill_switches`, `eve_alerts_sent`, provenance columns on `visual_assets`.
+- `app/services/eve_cost_governor_service.py`: caps (pool, track, day with burst and month remainder, T2 share), atomic `reserve`/`settle`/`release` (track-day `*` row locked `FOR UPDATE`), `record_spend` for text calls, `track_open` pre-check, kill switches, per-process circuit breaker (over 20% errors in 5 min with at least 5 calls, 5 min cooldown), 50/80/100% admin emails once per day, global spend check.
+- Spending fails closed on DB errors; the planning pre-check fails open.
+- Wiring: T2 images reserve before the call and settle at the actual price; planner and recipe tokens are recorded as tier `brief` (F4); planning is skipped when Track A is closed.
+- `provider_service.generate_image()` and `moderate()` are now the only image and moderation entry points (F6), enforced by `tests/unit/test_provider_boundary.py`. Per-quality image costs (F5).
+- `create_active_vlo_with_asset()` writes VLO and asset in one transaction (F2); assets carry provenance. `apikey` header on visual uploads (F3).
+- Scheduler job `eve_global_spend_check` every 6 h (prod only): trips `tier:T2` with reason `global_ai_cap` over the alarm and lifts only that switch when back under.
+- Admin API: `GET /api/v1/admin/eve/budget`, `PUT /admin/eve/config/{key}`, `PUT /admin/eve/kill-switches/{scope}`, `GET /admin/eve/provenance/{asset_id}`. The admin UI for these is not built; see `frontend-changes.md`.
+- Tests: `tests/unit/test_eve_cost_governor.py`, `test_eve_phase1_wiring.py`, `test_provider_boundary.py`, and `tests/integration/eve/test_eve_governor_db.py` (real Postgres: 30 concurrent reservations against a 10-cent cap grant exactly 10).
+- **Deploy order:** apply 027 before deploying this code. Retrieval and image-generation asset writes include the new columns, so they fail on a database without 027 (only matters where `VISUAL_RETRIEVAL_ENABLED` or `VISUAL_IMAGE_GENERATION_ENABLED` is on).
+- **To turn on:** apply 027, set `EVE_COST_GOVERNOR_ENABLED=true`, check `GET /admin/eve/budget`.
+
+### Phase 2 — QA service (gates before any wider generation)
+- `eve_qa_service`: technical gate, safety gate (moderation on text and image; stricter for minors), vision match (existing multimodal model scores brief-to-asset), fact check for factual briefs against sources, brand/legal gate, review states (`auto_approved`, `needs_review`, `approved`, `rejected`) with reviewer id.
+- Admin review queue endpoint (frontend documented, not built).
+- Wire QA into the orchestrator so generated and retrieved assets are not served until verdict is `auto_approved`/`approved`.
+- **Acceptance:** adversarial test set (text artefacts, real-person likeness, wrong labels) blocked; factual-doubt content falls back to T0; weekly 1–2% sampling job exists.
+
+### Phase 3 — Track A routing upgrade
+- Extend `VisualPlan` into `VisualBrief` (fields from the blueprint that are missing) via a versioned prompt bump.
+- Router: capability-fit scoring, `factual` brief means T0/T1 only, escalation ladder with one revised-prompt retry, cost reservation before dispatch.
+- Own-asset retrieval (embedding search over `visual_assets`) before spending anything; needs pgvector (check availability on Supabase and in dev).
+- Learner-initiated generation controls and rate limits (free vs paid), thundering-herd lock, dedup by `briefId`.
+- Region rule: never route EEA/CH/UK learners to free-tier Gemini; enforce in the adapter filter (C4).
+- **Acceptance:** share of requests served at T0/T1 measured and reported; no learner-text reaches a provider (test with canary strings).
+
+### Phase 4 — Template catalogue and motion
+- Add the missing T0 templates in priority order by measured demand: `equation-reveal`, `plot`, `number-line`, `scale-compare`, `trajectory`, `cutaway`, then `map-overlay`, `compare-slider`. Skip `stick-explainer` and `music-notation` until the Remotion spike (Phase 0) and music platform exist.
+- Text only as overlay data (already the model for native renderers).
+- T3 motion (still plus pan/zoom) as a client-side CSS/canvas effect first, server video only if Phase 0 shows a need.
+- Reduced-motion static variants and alt text for every visual (extend existing a11y work).
+- **Acceptance:** every recipe schema has validation tests and a symbolic or data check for maths content; E2E on dev renders each template in dark mode.
+
+### Phase 5 — Freshness layer and atoms
+- `freshness_docs`, `topic_sources`, `fact_deps` tables; nightly `freshness-refresh` job (prod-only scheduler guard, matches existing scheduler rules).
+- Use `fact_deps` to invalidate only affected VLOs (builds on `cache_invalidations`).
+- Atoms (analogies, misconceptions, question pool) only for a pilot topic first; measure cost against the blueprint's estimate before generalising.
+- **Acceptance:** unchanged sources write nothing; a changed fact invalidates only dependants; cost per topic per day reported.
+
+### Phase 6 — Track B MVP (human-approved, minimal platforms)
+- Migration: `trend_items`, `content_packs`, `pack_approvals`, `platform_specs`, `publish_receipts`.
+- Source adapters with per-source rate limits (Wikipedia top-viewed, NASA/ESA RSS, YouTube trending via the Data API, exam calendar config). No scraping; Reddit/X only after terms review.
+- Pipeline job (cluster, deterministic scoring from the rubric, safety filter, curriculum link with UTM deep links, selection with diversity rules, `TrendBrief` generation).
+- Pack generation (script, visual briefs through the same router and QA, platform adaptation, preview bundle).
+- Approval: admin page first (D5), then Telegram quick-approve. Expiry with no silent publish; two-person rule for medium sensitivity.
+- Publisher Hub interface with Telegram first; LinkedIn and Facebook after app approval. Idempotency per `pack+platform+variant`, partial success, DLQ, per-platform kill switch, default off in non-prod.
+- **Acceptance:** dry-run mode produces packs and approvals with nothing posted; all hard-drop topics blocked in tests; publisher cannot run when `ENV != prod`.
+
+### Phase 7 — Learning loops and gate promotion
+- Analytics tables (platform insights, UTM web events, cost per sign-up), weekly report to the approver.
+- Hook/format bandit and weight re-fit after 30 days of data.
+- Gate levels G0 to G3 with the blueprint's promotion and demotion criteria encoded and audited.
+- Audit endpoint for every published item.
+
+### Phase 8 — Video (only if demand is proven)
+- Same rule the existing plan set for Phase 7: build only after telemetry shows real demand for motion.
+- Decide self-host versus API from the 20-clip measurement in the blueprint. Verified provider and licence first.
+
+---
+
+## 8. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Wrong science shown to a child (blueprint's own worst failure) | Factual briefs are T0/T1 only; fact-check gate; report-a-problem control with 24h takedown |
+| Public post off-brand or harmful | G0 for everything at launch; hard-drop list; two-person rule |
+| Cost runaway | Governor with atomic caps, kill switches, default-off flags |
+| Platform ToS or API access changes | Publisher adapters, unified-posting fallback, manual bundle fallback |
+| Local dev firing real posts or emails | Prod-only publisher guard; verified earlier incident with notifications |
+| Licences (FLUX dev vs schnell, LTX, Hunyuan) | Licence registry plus verification log before use |
+| Scope creep from a 29-page spec | Hard phase gates; Track B starts dry-run only |
+
+---
+
+## 9. Immediate next steps
+
+1. Confirm the three budget numbers in 6.1 (or say "go with the proposal").
+2. Phase 0 starts: verification log, read-only prod baseline queries, revenue source for the global cap.
+3. Phase 1 (cost governor) is the first code, behind a default-off flag.

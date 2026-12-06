@@ -16,11 +16,13 @@ section 27: "Retrieval failure -> try next strategy"). Each _try_* helper
 re-checks its own flag/plan condition, so walking the whole remaining chain
 is safe even when some of it is disabled.
 """
+import asyncio
 import logging
 
 from app.core.config import settings
 from app.models.visual_schemas import VisualPlan
 from app.services import (
+    eve_cost_governor_service,
     visual_image_service,
     visual_planner_service,
     visual_recipe_service,
@@ -73,20 +75,22 @@ async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: 
     candidate = await visual_retrieval_service.retrieve_licensed_asset(query, grade_band)
     if candidate is None:
         return None
-    vlo_id = visual_registry_service.create_active_vlo(
-        concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
-        modality="retrieved_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
+    return visual_registry_service.create_active_vlo_with_asset(
+        vlo=dict(
+            concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
+            modality="retrieved_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
+        ),
+        asset=dict(
+            asset_type="external_embed", external_url=candidate.external_url,
+            source_type=candidate.license.source, source_name=candidate.license.source,
+            license_type=candidate.license.license, license_url=candidate.license.license_url,
+            attribution=candidate.license.attribution,
+            commercial_use_allowed=candidate.license.commercial_use_allowed,
+            modification_allowed=candidate.license.modification_allowed,
+            width=candidate.width, height=candidate.height,
+            cost_cents=0, ai_generated=False, track="A",
+        ),
     )
-    visual_registry_service.create_visual_asset(
-        vlo_id, asset_type="external_embed", external_url=candidate.external_url,
-        source_type=candidate.license.source, source_name=candidate.license.source,
-        license_type=candidate.license.license, license_url=candidate.license.license_url,
-        attribution=candidate.license.attribution,
-        commercial_use_allowed=candidate.license.commercial_use_allowed,
-        modification_allowed=candidate.license.modification_allowed,
-        width=candidate.width, height=candidate.height,
-    )
-    return vlo_id
 
 
 async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_objective: str, uid: str | None) -> str | None:
@@ -95,17 +99,20 @@ async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_obje
     result = await visual_image_service.generate_step_visual(plan.visualDescription or plan.concept.canonicalName, uid)
     if result is None:
         return None
-    vlo_id = visual_registry_service.create_active_vlo(
-        concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
-        modality="generated_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
+    return visual_registry_service.create_active_vlo_with_asset(
+        vlo=dict(
+            concept_key=plan.concept.conceptKey, learning_objective=learning_objective, grade_band=grade_band,
+            modality="generated_image", pedagogical_role=plan.pedagogicalRole, renderer_type=None, recipe={},
+        ),
+        asset=dict(
+            asset_type="webp", external_url=result["url"],
+            source_type="ai_generated", source_name=result["model"],
+            license_type="generated", commercial_use_allowed=True, modification_allowed=True,
+            file_size_bytes=result["size_bytes"],
+            prompt_hash=result.get("prompt_hash"), model_version=result["model"],
+            cost_cents=result.get("cost_cents"), ai_generated=True, track="A",
+        ),
     )
-    visual_registry_service.create_visual_asset(
-        vlo_id, asset_type="webp", external_url=result["url"],
-        source_type="ai_generated", source_name=result["model"],
-        license_type="generated", commercial_use_allowed=True, modification_allowed=True,
-        file_size_bytes=result["size_bytes"],
-    )
-    return vlo_id
 
 
 async def _try_video_generation(plan: VisualPlan, uid: str | None) -> str | None:
@@ -136,6 +143,12 @@ async def plan_visual_for_step(
     text-only fallback).
     """
     if not settings.VISUAL_INTELLIGENCE_ENABLED:
+        return {"status": "skipped", "strategy": "NONE", "plan_id": None, "vlo_id": None}
+    # EVE cost governor: a kill switch or a used-up Track A day stops new
+    # planning (cached visuals keep being served). Always True while the
+    # governor flag is off.
+    if not await asyncio.to_thread(eve_cost_governor_service.track_open, "A"):
+        logger.info("visual planning skipped for step %s/%s: EVE Track A closed", journey_id, step_id)
         return {"status": "skipped", "strategy": "NONE", "plan_id": None, "vlo_id": None}
 
     try:
