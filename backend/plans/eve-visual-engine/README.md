@@ -2,15 +2,16 @@
 
 **Source:** `ECALT Visual Engine (EVE) — CTO Blueprint v1.0.pdf` (4 Dec 2026, sections 0–12 only; the PDF ends at 12.6, so the blueprint's Section 15 build order and Phase 0 definitions are missing).
 **Compared against:** this repo as of 2026-12-06 (FastAPI + Supabase Postgres + Railway; Vite/React frontend on Vercel).
-**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–3 implemented on `feature/dev` behind default-off flags; migrations 027, 028 and 029 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
+**Status (2026-12-06):** Phase 0 done ([phase-0-baseline.md](phase-0-baseline.md)). Phases 1–4 implemented on `feature/dev` behind default-off flags (Phase 4 backend only); migrations 027, 028 and 029 written, not yet applied to dev or prod. Frontend work is documented, not built, unless told otherwise.
 
 | Phase | Status |
 |---|---|
 | 0 Verify, measure, decide | Done |
 | 1 Cost governor + provenance | Pushed (41ed9fd), flag off, migration 027 pending |
 | 2 QA service | Pushed, flag `EVE_QA_ENABLED` off, migration 028 pending |
-| 3 Track A routing upgrade | Implemented, flags `EVE_ROUTING_ENABLED` / `EVE_OWN_ASSET_SEARCH_ENABLED` off, migration 029 pending |
-| 4 Template catalogue and motion | Next |
+| 3 Track A routing upgrade | Pushed, flags `EVE_ROUTING_ENABLED` / `EVE_OWN_ASSET_SEARCH_ENABLED` off, migration 029 pending |
+| 4 Template catalogue and motion | Backend implemented, flag `EVE_TEMPLATES_V2_ENABLED` off until the frontend renderers ship (no migration) |
+| 5 Freshness layer and atoms | Next |
 | 3–8 | Not started |
 
 ---
@@ -213,6 +214,25 @@ Each phase has acceptance tests. Do not start a phase before the previous gate p
 - T3 motion (still plus pan/zoom) as a client-side CSS/canvas effect first, server video only if Phase 0 shows a need.
 - Reduced-motion static variants and alt text for every visual (extend existing a11y work).
 - **Acceptance:** every recipe schema has validation tests and a symbolic or data check for maths content; E2E on dev renders each template in dark mode.
+
+**Phase 4 as built (2026-12-06), backend:**
+- Seven new T0 templates with typed recipe schemas (`app/models/visual_recipe_schemas.py`): `equation_reveal`, `plot`, `number_line`, `scale_compare`, `trajectory`, `cutaway`, `map_overlay`. `compare_slider` deferred: it needs two matched images, so it belongs with retrieval (T1), not a code-drawn recipe. `stick_explainer` and `music_notation` skipped as planned.
+- **Maths and data checks** in the schemas, so a wrong recipe never becomes a VLO:
+  - `equation_reveal`: each step must be equivalent to the one before (same solution set; for expressions, same value). A dropped root (`x^2 = 9` → `x = 3`) is caught.
+  - `plot`: functions use only x and are defined over most of the range; annotations claiming a point on a curve must be on it; points inside the range.
+  - `number_line`: an `inequality` must match the shading exactly, open/closed ends included.
+  - `scale_compare`: over 1000× spread needs a log scale.
+  - `trajectory`: any range, peak height or flight time the lesson states must match projectile physics within 2%.
+  - `cutaway`: unique layers; drawn to scale only when every layer has a thickness (`to_scale`).
+  - `map_overlay`: ISO country codes; markers inside the bounds (date-line crossing handled).
+- `app/services/visual_math.py`: a recursive-descent maths parser and float evaluator (no `eval`, no third-party parser). Equivalence is checked numerically at sample points and by root-finding along solution sets. sympy was the first choice; installing a new dependency was blocked in this session, and this also avoids running sympy's `parse_expr` (which uses `eval`) on model output.
+- Recipe prompts: schema hints and per-template rules (ASCII maths grammar, "intervals must shade exactly the inequality", "only numbers the lesson states"). A rejected recipe's retry now includes the validation error ("step 3 does not follow from step 2").
+- Planner prompt v6 (v5 plus the new patterns with one-line guidance) and router fit for them only while `EVE_TEMPLATES_V2_ENABLED` is on, because the frontend renders nothing for an unknown pattern.
+- **Alt text for every visual** (`visual_presentation_service.alt_text`), built from the recipe's own data with no model call (e.g. "Solve. Worked steps: 2x + 3 = 7 becomes 2x = 4 becomes x = 2."); images use their brief plus attribution. Max 300 chars.
+- **T3 motion** as a client-side hint (`motion`): `pan_zoom` on hook/anchor/demonstrate stills, `reveal` for sequence-like diagrams, `trace` for trajectories, otherwise `none`; always `reduced: "static"`. No server video (Phase 0 found no need).
+- `GET .../steps/{id}/visual` adds `alt_text` and `motion`.
+- Tests: `tests/unit/test_eve_templates.py` (100: parser safety, equivalence, every template's valid case and the errors it must catch, gating, alt text for all 17 patterns, motion). Live check `scripts/eval_eve_templates.py`: **8/8** lessons produced a valid recipe on 2026-12-06 (7 first try; the cutaway passed on the retry after seeing its error).
+- **Left for acceptance:** the frontend renderers (`frontend-changes.md` Phase 4), then a Playwright E2E on dev rendering each template in dark mode, then turn on `EVE_TEMPLATES_V2_ENABLED`.
 
 ### Phase 5 — Freshness layer and atoms
 - `freshness_docs`, `topic_sources`, `fact_deps` tables; nightly `freshness-refresh` job (prod-only scheduler guard, matches existing scheduler rules).

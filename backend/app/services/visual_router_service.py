@@ -14,7 +14,7 @@ similarity search (T0, orchestrator), then this ladder.
 """
 from dataclasses import dataclass
 
-from app.models.visual_schemas import VISUAL_PATTERNS, VisualPlan, VisualStrategy
+from app.models.visual_schemas import VisualPlan, VisualStrategy, active_patterns
 
 
 @dataclass
@@ -23,6 +23,7 @@ class RouterFlags:
     retrieval_enabled: bool = False
     image_generation_enabled: bool = False
     video_generation_enabled: bool = False
+    extended_templates: bool = False  # EVE Phase 4 patterns (EVE_TEMPLATES_V2_ENABLED)
 
 
 @dataclass(frozen=True)
@@ -50,10 +51,10 @@ def is_appearance(plan: VisualPlan) -> bool:
     return plan.conceptProperties.requiresRealWorldContext and plan.recommendedModality in _APPEARANCE_MODALITIES
 
 
-def capability_fit(plan: VisualPlan, strategy: str) -> float:
+def capability_fit(plan: VisualPlan, strategy: str, extended_templates: bool = False) -> float:
     """0-1: how well a strategy can serve this brief at all. 0 = cannot."""
     if strategy == "NATIVE_RENDER":
-        if plan.visualPattern not in VISUAL_PATTERNS:
+        if plan.visualPattern not in active_patterns(extended_templates):
             return 0.0
         # A diagram cannot show what an aurora looks like.
         return 0.3 if is_appearance(plan) else 0.9
@@ -80,7 +81,7 @@ def build_ladder(plan: VisualPlan, flags: RouterFlags, min_fit: float = DEFAULT_
         ("GENERATE_VIDEO", flags.video_generation_enabled),
     ]
     options = [
-        RouteOption(name, STRATEGY_TIER[name], capability_fit(plan, name))
+        RouteOption(name, STRATEGY_TIER[name], capability_fit(plan, name, flags.extended_templates))
         for name, on in enabled if on
     ]
     options = [o for o in options if o.fit >= min_fit]

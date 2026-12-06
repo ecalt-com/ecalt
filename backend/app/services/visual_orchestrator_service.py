@@ -357,6 +357,7 @@ async def plan_visual_for_step(
             retrieval_enabled=settings.VISUAL_RETRIEVAL_ENABLED,
             image_generation_enabled=settings.VISUAL_IMAGE_GENERATION_ENABLED,
             video_generation_enabled=settings.VISUAL_VIDEO_GENERATION_ENABLED,
+            extended_templates=settings.EVE_TEMPLATES_V2_ENABLED,
         )
         min_fit = DEFAULT_MIN_FIT
         if eve_routing_service.routing_enabled():
@@ -388,7 +389,7 @@ async def plan_visual_for_step(
             selected_strategy=strategy,
             execution_status=execution_status,
             vlo_id=existing_vlo["id"] if existing_vlo else None,
-            planner_prompt_version=visual_planner_service.PLANNER_PROMPT_VERSION,
+            planner_prompt_version=visual_planner_service.prompt_version(),
         )
 
         return {

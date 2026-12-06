@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 # v5: EVE Phase 3 brief fields (factual, aspect, textOverlay, sourceFacts);
 # generation additionally needs factual=false.
 PLANNER_PROMPT_VERSION = 5
+# v6 = v5 plus the EVE Phase 4 templates, used while EVE_TEMPLATES_V2_ENABLED is on.
+PLANNER_PROMPT_VERSION_V2_TEMPLATES = 6
 
 _SYSTEM_PROMPT = """\
 You are ECALT Visual Intelligence Planner.
@@ -90,7 +92,7 @@ factual rule — set factual to true when the learner could learn something wron
 
 sourceFacts: up to 5 short facts copied from the content that the visual must respect (numbers, names, order of stages). Empty list when the visual carries no facts.
 
-Return ONLY a valid JSON object matching this exact structure — no markdown, no explanation:
+{pattern_guide}Return ONLY a valid JSON object matching this exact structure — no markdown, no explanation:
 {
   "version": "1.0",
   "visualRequired": true,
@@ -107,7 +109,7 @@ Return ONLY a valid JSON object matching this exact structure — no markdown, n
   },
   "recommendedModality": "none | native_diagram | progressive_reveal | animated_process | interactive | simulation | retrieved_image | retrieved_video | generated_image | generated_video",
   "fallbackModalities": ["..."],
-  "visualPattern": "process_flow | cycle | cause_effect | comparison | timeline | hierarchy | part_to_whole | before_after | quantity_comparison | progressive_sequence | null",
+  "visualPattern": "{pattern_list} | null",
   "visualDescription": "concise description of what the visual should show",
   "generationAllowed": true or false, decided using the rule above — do not default this to false without applying the rule,
   "estimatedPedagogicalValue": a fraction between 0.0 and 1.0 (e.g. 0.75) — NOT a 1-10 score, never greater than 1.0,
@@ -141,6 +143,32 @@ Determine:
 7. Provide a concise visual description.
 8. Provide fallbacks.
 9. Only if no native pattern or retrieval could work: is generation actually justified? Apply the generationAllowed rule."""
+
+
+_TEMPLATE_V2_GUIDE = """Extra visualPattern options for maths, science and geography:
+- equation_reveal: solving or rearranging an equation, or simplifying an expression, step by step
+- plot: a function graph or a set of data points on axes
+- number_line: values, intervals or a one-variable inequality on a number line
+- scale_compare: sizes or quantities of very different magnitude (a cell vs a planet)
+- trajectory: projectile motion (launch speed and angle)
+- cutaway: the layers of something from the outside in (Earth, a leaf, the skin)
+- map_overlay: places on a world or regional map
+
+"""
+
+
+def system_prompt(extended_templates: bool) -> str:
+    from app.models.visual_schemas import active_patterns
+
+    return (_SYSTEM_PROMPT
+            .replace("{pattern_list}", " | ".join(active_patterns(extended_templates)))
+            .replace("{pattern_guide}", _TEMPLATE_V2_GUIDE if extended_templates else ""))
+
+
+def prompt_version() -> int:
+    from app.core.config import settings
+
+    return PLANNER_PROMPT_VERSION_V2_TEMPLATES if settings.EVE_TEMPLATES_V2_ENABLED else PLANNER_PROMPT_VERSION
 
 
 def _normalize_plan_data(data: dict) -> dict:
@@ -193,7 +221,10 @@ async def plan_visual(
 
     try:
         user_prompt = build_user_prompt(step_title, content, learning_objective, age_group, difficulty)
-        raw, in_tok, out_tok, _ = await complete_text("visual_planner", _SYSTEM_PROMPT, user_prompt, max_tokens=900)
+        from app.core.config import settings
+
+        system = system_prompt(settings.EVE_TEMPLATES_V2_ENABLED)
+        raw, in_tok, out_tok, _ = await complete_text("visual_planner", system, user_prompt, max_tokens=900)
         await eve_cost_governor_service.record_text_spend("A", "visual_planner", in_tok, out_tok)
         data = _normalize_plan_data(_loads_ai_json(raw))
         return VisualPlan(**data)

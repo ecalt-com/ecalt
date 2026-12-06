@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     EVE_ROUTING_ENABLED: bool = False
     # Reuse our own images by brief similarity. Needs 029 with pgvector.
     EVE_OWN_ASSET_SEARCH_ENABLED: bool = False
+    # EVE Phase 4 templates (equation_reveal, plot, number_line, ...). Turn on
+    # only once the frontend renderers ship (plans/eve-visual-engine/frontend-changes.md).
+    EVE_TEMPLATES_V2_ENABLED: bool = False
 
     # Schools (plans/school-courses). Off: every /schools, /school-invites,
     # /school-login and /admin/schools route returns 404. Turning it on creates nothing — schools

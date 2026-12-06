@@ -65,3 +65,33 @@ Returns licence, model, prompt hash, cost, QA verdict, the VLO and the plans tha
 - New budget knobs appear in `GET /admin/eve/budget` `config` and use the same edit control: `router_min_fit` and `own_asset_min_similarity` (0–1, 422 above 1), `learner_t2_daily_free` and `learner_t2_daily_paid` (whole numbers).
 - `strategy` on `GET .../steps/{id}/visual` may now be `OWN_ASSET` (one of our own images reused). Render it like `RETRIEVE_LICENSED_ASSET` / `GENERATE_IMAGE`: it has an `asset_url`.
 - No learner UI changes.
+
+## Phase 4 — New templates, alt text, motion (renderers)
+
+Register each in `VisualLearningObject.tsx`'s `registry` by `renderer_type`, under `src/components/visual/renderers/`. Recipes are typed data; render text as text (no `dangerouslySetInnerHTML`). The backend has already validated the maths, so the renderer only draws. Backend flag `EVE_TEMPLATES_V2_ENABLED` stays off until these ship. Example recipes for each are `VALID` in `backend/tests/unit/test_eve_templates.py`.
+
+| renderer_type | Recipe fields | Draw |
+|---|---|---|
+| `equation_reveal` | `title`, `steps[{expression, explanation}]` | One line per step, revealed in turn (Next button, or `motion.reveal`). `expression` is ASCII maths (`x^2`, `sqrt(x)`, `2x`): show it with KaTeX after a small ASCII→TeX conversion (`^` → superscript, `sqrt()` → √, `*` → ×), or as monospace text if KaTeX isn't loaded. Explanation in muted text beside it |
+| `plot` | `xLabel`, `yLabel`, `xRange[2]`, `yRange[2]?`, `series[{id,label,kind,expression?,points?}]`, `annotations[{x,y,label,onSeries?}]` | SVG axes. `function` series: sample `expression` (y = f(x)) at ~200 points across `xRange` using a JS port of the same grammar (or mathjs `evaluate` with a whitelist), skipping non-finite values; `points`: dots. `yRange` null → fit to the data. Legend from `label`. Annotations as labelled dots |
+| `number_line` | `min`, `max`, `tick`, `marks[{value,label?,style}]`, `intervals[{start,end,includeStart,includeEnd,label?}]`, `inequality?` | Horizontal line with ticks every `tick`. Intervals as a thick shaded bar; closed ends filled dots, open ends hollow; an interval reaching `min`/`max` gets an arrowhead (continues). Show `inequality` as the caption |
+| `scale_compare` | `unit`, `items[{id,label,value}]`, `logScale` | Bars or circles sized by value; with `logScale`, a log axis and a visible "log scale" note. Values with the unit, e.g. "12,742,000 m" |
+| `trajectory` | `initialSpeed`, `launchAngleDeg`, `launchHeight`, `gravity`, `claimed*` | Compute the path: x = v·cosθ·t, y = h + v·sinθ·t − g·t²/2 until y = 0. Draw the arc, mark the peak and landing point with their values; `motion.trace` animates a dot along it |
+| `cutaway` | `subject`, `layers[{id,label,description?,thickness?}]` outermost first, `thicknessUnit?` | Concentric rings (or stacked bands). To scale only if every layer has `thickness`, otherwise equal widths with any known thickness in the label. Tap a layer → its description |
+| `map_overlay` | `bounds[west,south,east,north]`, `highlightCountries[ISO2]`, `markers[{id,label,lat,lon}]` | Static world map (e.g. a bundled Natural Earth 110m TopoJSON with d3-geo, equirectangular, fitted to `bounds`; `west > east` means it crosses the date line). Fill highlighted countries; labelled pins for markers. No map tiles or third-party map requests |
+
+### Alt text (all visuals)
+
+`GET .../visual` now returns `alt_text` for every ready visual. Put it on the visual's root as `role="img"` + `aria-label={alt_text}` for SVG renderers, or as `alt` on `ImageRenderer`'s `<img>` (today it has none). Keep the existing visible captions.
+
+### Motion (T3)
+
+`motion` is `{kind: "pan_zoom"|"reveal"|"trace"|"none", duration_ms?, step_ms?, reduced: "static"}`.
+- `pan_zoom` (stills): a slow CSS transform from scale 1.0 to 1.08 with a slight translate over `duration_ms`, once, no loop.
+- `reveal`: show parts one by one every `step_ms` (existing `progressiveReveal` renderers already do this; use `step_ms` as the pace).
+- `trace`: animate along the path once over `duration_ms`.
+- Under `@media (prefers-reduced-motion: reduce)` (or `window.matchMedia`), always show the final, complete frame with no movement: that is what `reduced: "static"` means.
+
+### E2E (acceptance)
+
+Playwright on dev, dark mode: a test page or fixture journey that renders one recipe per new template (use the `VALID` recipes), with a screenshot of each, and checks `aria-label` equals `alt_text`. Then set `EVE_TEMPLATES_V2_ENABLED=true` on dev.

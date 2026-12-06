@@ -40,11 +40,23 @@ VisualStrategy = Literal[
     "TEXT_ONLY",
 ]
 
-VISUAL_PATTERNS = (
+BASE_PATTERNS = (
     "process_flow", "cycle", "cause_effect", "comparison", "timeline",
     "hierarchy", "part_to_whole", "before_after", "quantity_comparison",
     "progressive_sequence",
 )
+# EVE Phase 4 templates. Offered by the planner and picked by the router only
+# while EVE_TEMPLATES_V2_ENABLED is on: the frontend renders nothing for a
+# pattern it has no renderer for, so they wait for the renderers to ship.
+TEMPLATE_V2_PATTERNS = (
+    "equation_reveal", "plot", "number_line", "scale_compare", "trajectory",
+    "cutaway", "map_overlay",
+)
+VISUAL_PATTERNS = BASE_PATTERNS + TEMPLATE_V2_PATTERNS
+
+
+def active_patterns(extended: bool) -> tuple[str, ...]:
+    return VISUAL_PATTERNS if extended else BASE_PATTERNS
 
 
 class ConceptProperties(BaseModel):
@@ -146,6 +158,10 @@ class StepVisualResponse(BaseModel):
     asset_type: Optional[str] = None
     attribution: Optional[str] = None
     license_type: Optional[str] = None
+    # EVE Phase 4: every visual has alt text and a motion hint with a static
+    # variant for prefers-reduced-motion (visual_presentation_service).
+    alt_text: Optional[str] = None
+    motion: Optional[dict] = None
 
 
 VisualEventType = Literal[

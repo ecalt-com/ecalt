@@ -1201,13 +1201,21 @@ def get_step_visual(journey_id: str, step_id: str, ctx: tuple = Depends(get_acti
             journey_id=journey_id, step_id=step_id, status="unavailable",
             strategy=row["selected_strategy"],
         )
+    from app.services import visual_presentation_service as present
+
+    recipe = row["recipe"] or None
     return StepVisualResponse(
         journey_id=journey_id, step_id=step_id, status="ready",
         strategy=row["selected_strategy"], vlo_id=str(row["vlo_id"]), modality=row["modality"],
-        renderer_type=row["renderer_type"], recipe=row["recipe"] or None,
+        renderer_type=row["renderer_type"], recipe=recipe,
         pedagogical_role=row["pedagogical_role"],
         asset_url=row["asset_url"], asset_type=row["asset_type"],
         attribution=row["asset_attribution"], license_type=row["asset_license_type"],
+        # EVE Phase 4: alt text for every visual; a motion hint with a static variant.
+        alt_text=present.alt_text(renderer_type=row["renderer_type"], recipe=recipe, modality=row["modality"],
+                                  description=row.get("visual_description"), attribution=row["asset_attribution"]),
+        motion=present.motion(renderer_type=row["renderer_type"], recipe=recipe, modality=row["modality"],
+                              pedagogical_role=row["pedagogical_role"]),
     )
 
 

@@ -253,6 +253,7 @@ def get_step_visual(journey_id: str, step_id: str, with_qa: bool = False) -> dic
             cur.execute(
                 """
                 SELECT p.selected_strategy, p.execution_status,
+                       p.plan->>'visualDescription' AS visual_description,
                        v.id AS vlo_id, v.modality, v.renderer_type, v.recipe, v.pedagogical_role,
                        v.status AS vlo_status, {qa_col}
                        a.external_url AS asset_url, a.asset_type AS asset_type,
