@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
 import clsx from 'clsx'
 import { apiErrorCode, type ApiError } from '../../../../lib/api'
+import { useAuth } from '../../../../lib/AuthContext'
 
 export type GetToken = () => Promise<string | null>
 
@@ -27,17 +28,22 @@ export function errorText(err: unknown): string {
   return e?.message || 'Request failed'
 }
 
-/** Load-on-mount with reload, error and token handling. */
+/** Load-on-mount with reload, error and token handling. Waits for the
+ *  signed-in user: on a fresh page load Firebase restores the session a moment
+ *  after the first render, and loading before that would quietly get nothing. */
 export function useLoad<T>(getToken: GetToken, fetcher: (token: string) => Promise<T>, deps: unknown[] = []) {
+  const { user } = useAuth()
+  const uid = user?.uid ?? null
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const load = useCallback(async () => {
+    if (!uid) return // stays "loading" until the session is back
     setLoading(true)
     setError(null)
     try {
       const token = await getToken()
-      if (!token) return
+      if (!token) { setError('Not signed in.'); return }
       setData(await fetcher(token))
     } catch (err) {
       setError(errorText(err))
@@ -45,7 +51,7 @@ export function useLoad<T>(getToken: GetToken, fetcher: (token: string) => Promi
       setLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [getToken, ...deps])
+  }, [getToken, uid, ...deps])
   useEffect(() => { load() }, [load])
   return { data, setData, loading, error, reload: load }
 }
