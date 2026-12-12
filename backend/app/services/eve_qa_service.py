@@ -244,7 +244,7 @@ async def fact_gate(recipe: dict, content: str) -> GateResult:
     last_error = None
     for _ in (1, 2):
         try:
-            raw, in_tok, out_tok, _c = await complete_text("visual_qa", _FACT_SYSTEM, user, max_tokens=300)
+            raw, in_tok, out_tok, _c = await complete_text("visual_qa", _FACT_SYSTEM, user, max_tokens=300, reasoning_effort="low")
             await governor.record_text_spend("A", "visual_qa", in_tok, out_tok, tier="qa")
             data = _loads_json(raw)
             unsupported = [str(x)[:200] for x in (data.get("unsupported") or [])][:10]

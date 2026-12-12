@@ -224,7 +224,7 @@ async def plan_visual(
         from app.core.config import settings
 
         system = system_prompt(settings.EVE_TEMPLATES_V2_ENABLED)
-        raw, in_tok, out_tok, _ = await complete_text("visual_planner", system, user_prompt, max_tokens=900)
+        raw, in_tok, out_tok, _ = await complete_text("visual_planner", system, user_prompt, max_tokens=900, reasoning_effort="low")
         await eve_cost_governor_service.record_text_spend("A", "visual_planner", in_tok, out_tok)
         data = _normalize_plan_data(_loads_ai_json(raw))
         return VisualPlan(**data)

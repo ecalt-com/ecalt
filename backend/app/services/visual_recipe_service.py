@@ -105,7 +105,7 @@ async def generate_recipe(pattern: str, step_title: str, content: str, visual_de
     prompt = user
     for attempt in (1, 2):
         try:
-            raw, in_tok, out_tok, _ = await complete_text("visual_recipe", system, prompt, max_tokens=700)
+            raw, in_tok, out_tok, _ = await complete_text("visual_recipe", system, prompt, max_tokens=700, reasoning_effort="low")
             await eve_cost_governor_service.record_text_spend("A", "visual_recipe", in_tok, out_tok)
             data = _loads_ai_json(raw)
             validated = validate_recipe(pattern, data)

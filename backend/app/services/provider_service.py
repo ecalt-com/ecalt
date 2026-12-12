@@ -533,10 +533,10 @@ DEFAULT_CONFIG: dict[str, dict] = {
     "content_critic":       {"provider": "openai", "model": "gpt-6-luna"},
     "quiz":                 {"provider": "openai", "model": "gpt-6-luna"},
     "journey_tutor":        {"provider": "openai", "model": "gpt-6-luna"},
-    "journey_image":        {"provider": "openai", "model": "gpt-image-1-mini"},
+    "journey_image":        {"provider": "openai", "model": "gpt-image-2.5-flare"},
     "visual_planner":       {"provider": "openai", "model": "gpt-6-luna"},
     "visual_recipe":        {"provider": "openai", "model": "gpt-6-luna"},
-    "visual_image":         {"provider": "openai", "model": "gpt-image-1-mini"},
+    "visual_image":         {"provider": "openai", "model": "gpt-image-2.5-flare"},
     "visual_qa":            {"provider": "openai", "model": "gpt-6-luna"},
     "visual_embedding":     {"provider": "openai", "model": "text-embedding-3-small"},
     "eve_freshness":        {"provider": "openai", "model": "gpt-6-luna"},
@@ -577,6 +577,10 @@ COST_PER_TOKEN: dict[str, dict[str, float]] = {
 # requests for that model). Images bypass token accounting entirely, so they
 # get their own flat-rate table.
 COST_PER_IMAGE: dict[str, float] = {
+    # gpt-image-1-mini was shut down by OpenAI on 2026-12-01 ("model does not exist").
+    # No official per-image price for 2.5-flare yet; 4.4 is the highest third-party
+    # figure (2026-12-12), so spend is over- rather than under-counted until verified.
+    "gpt-image-2.5-flare": 4.4,
     "gpt-image-1-mini": 1.1,   # medium quality — $0.011 per OpenAI model page (verified 2026-12-06)
     "gpt-image-1":      4.2,   # medium quality
     "dall-e-3":         4.0,   # standard quality
@@ -936,6 +940,10 @@ async def complete_vision(
 
 # ── Non-streaming completion ──────────────────────────────────────────────────
 
+# Extra completion tokens reasoning models (GPT-5/GPT-6) may spend thinking,
+# on top of the caller's max_tokens for the visible answer.
+REASONING_HEADROOM_TOKENS = 4096
+
 async def complete_text(
     interaction_type: str,
     system: str,
@@ -965,17 +973,24 @@ async def complete_text(
             # max_completion_tokens is the current parameter; GPT-5/GPT-6
             # generation models reject the legacy max_tokens.
             extra: dict = {}
-            if reasoning_effort and model.startswith(("gpt-5", "gpt-6")):
-                extra["reasoning_effort"] = reasoning_effort
+            budget = max_tokens
+            if model.startswith(("gpt-5", "gpt-6")):
+                if reasoning_effort:
+                    extra["reasoning_effort"] = reasoning_effort
+                # Reasoning tokens come out of max_completion_tokens; callers size
+                # max_tokens for the answer alone. Without headroom a short structured
+                # call (visual planner 900, quiz 60) is spent entirely on reasoning
+                # and returns nothing. Only tokens actually used are billed.
+                budget = max_tokens + REASONING_HEADROOM_TOKENS
             resp = await _get_openai().chat.completions.create(
-                model=model, messages=oai_messages, max_completion_tokens=max_tokens, **extra,
+                model=model, messages=oai_messages, max_completion_tokens=budget, **extra,
             )
             finish = getattr(resp.choices[0], "finish_reason", None)
             if finish == "length" or not (resp.choices[0].message.content or "").strip():
                 details = getattr(resp.usage, "completion_tokens_details", None) if resp.usage else None
                 logging.getLogger(__name__).warning(
                     "complete_text truncated/empty interaction=%s model=%s finish=%s max=%d out=%s reasoning=%s",
-                    interaction_type, model, finish, max_tokens,
+                    interaction_type, model, finish, budget,
                     resp.usage.completion_tokens if resp.usage else "?",
                     getattr(details, "reasoning_tokens", "?"),
                 )
