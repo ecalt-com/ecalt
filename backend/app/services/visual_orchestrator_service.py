@@ -34,7 +34,9 @@ from app.services import (
     visual_video_service,
 )
 from app.services.provider_service import get_config
-from app.services.visual_router_service import DEFAULT_MIN_FIT, RouterFlags, build_ladder, select_strategy
+from app.services.visual_router_service import (
+    DEFAULT_MIN_FIT, RouterFlags, build_ladder, generation_permitted, select_strategy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -186,9 +188,9 @@ async def _try_retrieval(plan: VisualPlan, grade_band: str, learning_objective: 
 
 async def _try_image_generation(plan: VisualPlan, grade_band: str, learning_objective: str, uid: str | None,
                                 embedding: list[float] | None = None, region: str | None = None) -> Outcome:
-    # Factual briefs never reach generation (blueprint 4.3); the router
-    # already leaves T2 off their ladder, this is the belt to its braces.
-    if not (settings.VISUAL_IMAGE_GENERATION_ENABLED and plan.generationAllowed and not plan.factual):
+    # Labelled visuals never reach generation; the router already leaves T2
+    # off their ladder, this is the belt to its braces.
+    if not (settings.VISUAL_IMAGE_GENERATION_ENABLED and generation_permitted(plan)):
         return _NOTHING
     brief = eve_routing_service.outbound_brief(plan)
     if not brief:

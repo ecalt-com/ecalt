@@ -37,9 +37,13 @@ logger = logging.getLogger(__name__)
 # retrieved_image instead of being skipped.
 # v5: EVE Phase 3 brief fields (factual, aspect, textOverlay, sourceFacts);
 # generation additionally needs factual=false.
-PLANNER_PROMPT_VERSION = 5
-# v6 = v5 plus the EVE Phase 4 templates, used while EVE_TEMPLATES_V2_ENABLED is on.
-PLANNER_PROMPT_VERSION_V2_TEMPLATES = 6
+# v7: AI pictures for lessons (2026-12-12): generation no longer needs
+# factual=false, only a visual without words or labels; real-world steps are
+# steered toward a picture, with generation as the fallback when no photo fits.
+PLANNER_PROMPT_VERSION = 7
+# v8 = v7 plus the EVE Phase 4 templates, used while EVE_TEMPLATES_V2_ENABLED is on.
+# (5 and 6 were the previous pair.)
+PLANNER_PROMPT_VERSION_V2_TEMPLATES = 8
 
 _SYSTEM_PROMPT = """\
 You are ECALT Visual Intelligence Planner.
@@ -81,12 +85,13 @@ Preference order:
 
 Generated video is only appropriate when real motion, immersion, or visual reconstruction is essential and cannot be represented effectively using an interactive or animated diagram.
 
-generationAllowed decision rule — set it to true ONLY when ALL of these hold:
-- recommendedModality is "generated_image" or "generated_video" (i.e. every cheaper option in the preference order above genuinely fails the learning objective)
-- No pattern in the fixed visualPattern list could reasonably represent this concept
-- The concept is not better served by a real-world photo/video that licensed retrieval could supply instead (that's retrieved_image/retrieved_video, not generation)
-- factual is false
-In every other case — including when recommendedModality is anything else — generationAllowed must be false. Most steps should have generationAllowed: false; only recommend generation when you are confident nothing cheaper works.
+Pictures of real things — when a step is about something a learner could actually see (an object, machine, organism, place, material, everyday situation or natural phenomenon) and seeing it would help them picture or remember the idea, and no visualPattern explains it better, recommend a picture: set requiresRealWorldContext: true and recommendedModality "retrieved_image" (a real photo, tried first) or "generated_image" (an illustration, when a real photo is unlikely to show it well). Mechanisms, comparisons, quantities and maths still get a visualPattern.
+
+generationAllowed decision rule — set it to true when ALL of these hold:
+- recommendedModality is "generated_image" or "retrieved_image" (an illustration is the fallback when no suitable photo is found), or "generated_video"
+- The picture needs no words, labels, numbers or arrows to teach (textOverlay is false); generated pictures never contain text
+- No pattern in the fixed visualPattern list represents this concept better
+Otherwise generationAllowed is false. factual does not block generation: a text-free illustration of a real thing is fine for a factual lesson, as long as its description says exactly what to show (sourceFacts) so it is drawn accurately.
 
 factual rule — set factual to true when the learner could learn something wrong from an inaccurate visual: labelled structures, processes, quantities, maps, dates, anatomy, scientific or historical claims. Set it to false only for illustrative imagery whose details carry no facts (a mood, a scene-setting hook, an analogy). When unsure, true.
 
@@ -142,7 +147,7 @@ Determine:
 6. If native rendering is possible, select a visual pattern from the fixed list.
 7. Provide a concise visual description.
 8. Provide fallbacks.
-9. Only if no native pattern or retrieval could work: is generation actually justified? Apply the generationAllowed rule."""
+9. If the step is about something a learner could see, would a picture help? Apply the generationAllowed rule."""
 
 
 _TEMPLATE_V2_GUIDE = """Extra visualPattern options for maths, science and geography:

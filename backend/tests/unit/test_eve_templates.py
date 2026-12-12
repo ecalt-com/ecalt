@@ -180,9 +180,9 @@ class TestGating:
         assert "equation_reveal" not in planner.system_prompt(False)
         assert "equation_reveal" in planner.system_prompt(True) and "map_overlay:" in planner.system_prompt(True)
         monkeypatch.setattr(settings, "EVE_TEMPLATES_V2_ENABLED", False)
-        assert planner.prompt_version() == 5
+        assert planner.prompt_version() == planner.PLANNER_PROMPT_VERSION
         monkeypatch.setattr(settings, "EVE_TEMPLATES_V2_ENABLED", True)
-        assert planner.prompt_version() == 6
+        assert planner.prompt_version() == planner.PLANNER_PROMPT_VERSION_V2_TEMPLATES
 
 
 class TestRecipeService:

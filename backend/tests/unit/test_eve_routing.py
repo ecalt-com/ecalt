@@ -56,9 +56,29 @@ class TestBrief:
 
 
 class TestLadder:
-    def test_factual_brief_never_reaches_generation(self):
-        plan = _plan(generationAllowed=True, recommendedModality="generated_image", factual=True)
+    def test_labelled_brief_never_reaches_generation(self):
+        plan = _plan(generationAllowed=True, recommendedModality="generated_image", textOverlay=True)
         assert [o.strategy for o in build_ladder(plan, ALL_ON)] == ["RETRIEVE_LICENSED_ASSET"]
+
+    def test_factual_text_free_brief_reaches_generation(self):
+        # 2026-12-12: generated pictures are text-free, so a factual lesson may get one.
+        plan = _plan(generationAllowed=True, recommendedModality="retrieved_image", factual=True)
+        assert [(o.strategy, o.tier) for o in build_ladder(plan, ALL_ON)] == [
+            ("RETRIEVE_LICENSED_ASSET", "T1"), ("GENERATE_IMAGE", "T2")]
+
+    def test_requested_illustration_skips_the_photo_search(self):
+        plan = _plan(generationAllowed=True, recommendedModality="generated_image", factual=True)
+        assert [o.strategy for o in build_ladder(plan, ALL_ON)] == ["GENERATE_IMAGE"]
+
+    def test_generation_needs_the_planner_to_allow_it(self):
+        plan = _plan(generationAllowed=False, recommendedModality="generated_image")
+        assert "GENERATE_IMAGE" not in [o.strategy for o in build_ladder(plan, ALL_ON)]
+
+    def test_diagram_still_wins_over_a_picture(self):
+        plan = _plan(generationAllowed=True, visualPattern="process_flow",
+                     conceptProperties=ConceptProperties(requiresRealWorldContext=False),
+                     recommendedModality="native_diagram")
+        assert build_ladder(plan, ALL_ON)[0].strategy == "NATIVE_RENDER"
 
     def test_illustrative_brief_escalates_t1_then_t2(self):
         plan = _plan(generationAllowed=True, factual=False)
@@ -283,15 +303,15 @@ class TestWalkLadder:
         eve.claim.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_factual_plan_never_generates(self, eve, monkeypatch):
+    async def test_labelled_plan_never_generates(self, eve, monkeypatch):
         monkeypatch.setattr(settings, "VISUAL_RETRIEVAL_ENABLED", False)
         gen = AsyncMock()
         with patch(f"{ORCH}.visual_image_service.generate_step_visual", new=gen):
-            result, _ = await _run(_plan(generationAllowed=True, recommendedModality="generated_image"))
+            result, _ = await _run(_plan(generationAllowed=True, recommendedModality="generated_image", textOverlay=True))
         assert result["strategy"] == "TEXT_ONLY"
         gen.assert_not_called()
         # Even called directly, the helper refuses.
-        assert await orch._try_image_generation(_plan(generationAllowed=True), "adults", "o", "u1") == (None, None)
+        assert await orch._try_image_generation(_plan(generationAllowed=True, textOverlay=True), "adults", "o", "u1") == (None, None)
 
     @pytest.mark.asyncio
     async def test_learner_without_allowance_gets_no_generation(self, eve, monkeypatch):

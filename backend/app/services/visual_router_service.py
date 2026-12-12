@@ -6,8 +6,14 @@ EVE Phase 3 (plans/eve-visual-engine, blueprint 4.3 and 5.4) turns the single
 choice into a ladder: every strategy the flags allow gets a capability-fit
 score for this brief, those below the minimum fit are dropped, and the rest
 are ordered cheapest tier first. The orchestrator walks the ladder, so a
-failure at one tier escalates to the next. Factual briefs never reach
-generation (T2+): only code-drawn (T0) and real licensed visuals (T1).
+failure at one tier escalates to the next.
+
+AI pictures (T2) are text-free illustrations: visual_image_service forbids
+text, letters and numbers, and each one passes the vision QA gate. Since
+2026-12-12 they may illustrate factual lessons too, but never a visual that
+needs words or labels (textOverlay): labelled structures, maps, processes and
+maths stay code-drawn (T0). Before that, factual briefs never reached T2, and
+because the planner marks almost every lesson factual, no lesson ever got one.
 
 Unified order (README "two ladders disagree"): exact reuse, own-asset
 similarity search (T0, orchestrator), then this ladder.
@@ -46,6 +52,12 @@ DEFAULT_MIN_FIT = 0.5
 _APPEARANCE_MODALITIES = ("retrieved_image", "generated_image")
 
 
+def generation_permitted(plan: VisualPlan) -> bool:
+    """May this brief become an AI picture? Only when the planner allows
+    generation and the visual needs no words or labels drawn on it."""
+    return plan.generationAllowed and not plan.textOverlay
+
+
 def is_appearance(plan: VisualPlan) -> bool:
     """The objective is what something looks like: a photo, not a diagram."""
     return plan.conceptProperties.requiresRealWorldContext and plan.recommendedModality in _APPEARANCE_MODALITIES
@@ -59,11 +71,19 @@ def capability_fit(plan: VisualPlan, strategy: str, extended_templates: bool = F
         # A diagram cannot show what an aurora looks like.
         return 0.3 if is_appearance(plan) else 0.9
     if strategy == "RETRIEVE_LICENSED_ASSET":
-        return 0.9 if plan.conceptProperties.requiresRealWorldContext else 0.0
-    if strategy == "GENERATE_IMAGE":
-        if not plan.generationAllowed or plan.factual:
+        if not plan.conceptProperties.requiresRealWorldContext:
             return 0.0
-        return 0.9 if plan.recommendedModality == "generated_image" else 0.7
+        # The planner asked for an illustration because a photo is unlikely to
+        # show it well: go straight to the AI picture (still T0 first).
+        if plan.recommendedModality == "generated_image" and generation_permitted(plan):
+            return 0.0
+        return 0.9
+    if strategy == "GENERATE_IMAGE":
+        if not generation_permitted(plan):
+            return 0.0
+        if plan.recommendedModality == "generated_image":
+            return 0.9
+        return 0.8 if plan.conceptProperties.requiresRealWorldContext else 0.7
     if strategy == "GENERATE_VIDEO":
         if not plan.generationAllowed or plan.factual or plan.recommendedModality != "generated_video":
             return 0.0
