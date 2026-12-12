@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     VISUAL_NATIVE_RENDER_ENABLED: bool = False
     VISUAL_RETRIEVAL_ENABLED: bool = False
     VISUAL_IMAGE_GENERATION_ENABLED: bool = False
+    # One text-free AI picture per lesson step (step_illustration_service). Also
+    # needs VISUAL_IMAGE_GENERATION_ENABLED; set false to stop them without a deploy.
+    STEP_ILLUSTRATIONS_ENABLED: bool = True
     VISUAL_VIDEO_GENERATION_ENABLED: bool = False
     VISUAL_TELEMETRY_ENABLED: bool = False
 

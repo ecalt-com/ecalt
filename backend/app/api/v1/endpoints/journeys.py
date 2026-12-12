@@ -1071,6 +1071,22 @@ async def _regenerate_step_task(
                        journey_id, step_id, exc_info=True)
 
 
+async def _illustrate_step_task(uid: str, journey_id: str, step_id: str, content: str) -> None:
+    """Background: give a step its picture if it has none. Never raises."""
+    from app.services.step_illustration_service import enabled, illustrate_step
+
+    if not enabled():
+        return
+    try:
+        journey = await run_in_threadpool(lambda: _db_journey(journey_id) or _journey_map.get(journey_id))
+        step = next((s for s in journey.steps if s.id == step_id), None) if journey else None
+        if step:
+            await illustrate_step(journey_id, step_id, step.title, step.core_question or step.description,
+                                  content, journey.age_group, uid)
+    except Exception:
+        logger.warning("step illustration task failed journey=%s step=%s", journey_id, step_id, exc_info=True)
+
+
 def _cached_step_content(uid: str, journey_id: str, step_id: str):
     """Access check + cache lookup → (school_id, cached row or None). Sync, so
     the endpoint runs it in the threadpool rather than on the event loop."""
@@ -1079,7 +1095,7 @@ def _cached_step_content(uid: str, journey_id: str, step_id: str):
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT content, prompt_version FROM step_content "
+                    "SELECT content, prompt_version, image_url FROM step_content "
                     "WHERE journey_id = %s AND step_id = %s",
                     (journey_id, step_id),
                 )
@@ -1138,9 +1154,12 @@ async def get_step_content(
             background_tasks.add_task(
                 _regenerate_step_task, journey_id, step_id, uid, None
             )
+        if not school_id and not cached.get("image_url"):
+            # Steps written before pictures existed (or whose picture failed) get one now.
+            background_tasks.add_task(_illustrate_step_task, uid, journey_id, step_id, cached["content"])
         return StepContentResponse(
             journey_id=journey_id, step_id=step_id,
-            content=cached["content"], cached=True,
+            content=cached["content"], cached=True, image_url=cached.get("image_url"),
         )
 
     if school_id:
@@ -1169,6 +1188,7 @@ async def get_step_content(
 
     await run_in_threadpool(_store_generated_step, uid, journey_id, step_id,
                             content, quiz_anchors, in_tok, out_tok)
+    background_tasks.add_task(_illustrate_step_task, uid, journey_id, step_id, content)
 
     return StepContentResponse(
         journey_id=journey_id, step_id=step_id, content=content, cached=False,

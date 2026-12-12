@@ -194,6 +194,8 @@ export interface StepContent {
   step_id: string
   content: string
   cached: boolean
+  /** Text-free AI picture of the step's idea; null until the server has made it. */
+  image_url?: string | null
 }
 
 export const getStepContent = async (journeyId: string, stepId: string, token?: string): Promise<StepContent> => {

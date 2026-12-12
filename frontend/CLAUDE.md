@@ -228,7 +228,7 @@ Children CRUD, link-request approve/decline, card verification (start/confirm), 
 - `CouponApply` uppercases codes, then calls `refresh()` on `SubscriptionContext`.
 
 ### Journey page & steps
-- `StepNode` lazy-loads content on first expand and caches it. Content can include quizzes (`QuizCard`), feedback (`StepFeedbackBar`), budget upsell (`StepUpgradePanel`), and a Visual Learning Object.
+- `StepNode` lazy-loads content on first expand and caches it. `image_url` on the content response is the step's text-free AI picture (backend `step_illustration_service`), shown above the lesson; it is made in the background, so StepNode re-checks at 15/40/90 s while the step is open. Content can include quizzes (`QuizCard`), feedback (`StepFeedbackBar`), budget upsell (`StepUpgradePanel`), and a Visual Learning Object.
 - Progress is sequential and toggled optimistically by the parent page; revert + toast on error.
 - `JourneyTutor` is an SSE tutor chat scoped to the journey.
 

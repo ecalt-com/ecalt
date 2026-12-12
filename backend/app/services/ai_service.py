@@ -538,6 +538,11 @@ async def warm_journey_steps(
                     difficulty=journey.difficulty,
                     uid=uid,
                 )
+                # One text-free picture per step; never raises.
+                from app.services.step_illustration_service import illustrate_step
+                await illustrate_step(journey.id, step.id, step.title,
+                                      step.core_question or step.description, content,
+                                      journey.age_group, uid)
 
                 break
             except Exception as exc:

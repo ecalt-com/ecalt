@@ -150,6 +150,9 @@ class StepContentResponse(BaseModel):
     step_id: str
     content: str
     cached: bool = False
+    # Text-free AI picture of the step's idea (step_illustration_service);
+    # null until it has been made.
+    image_url: Optional[str] = None
 
 
 class SessionStatus(BaseModel):

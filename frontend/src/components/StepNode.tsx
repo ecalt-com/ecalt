@@ -63,6 +63,7 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
     prevExpanded.current = expanded
   }, [expanded, locked])
   const [content, setContent] = useState<string | null>(null)
+  const [imageUrl, setImageUrl] = useState<string | null>(null)
   const [visual, setVisual] = useState<StepVisualResponse | null>(null)
   const [loadingContent, setLoadingContent] = useState(false)
   const [contentError, setContentError] = useState<string | null>(null)
@@ -80,6 +81,23 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
   // Funnel events: opened, scrolled 50%/90%, seconds on screen (not for guests or students).
   useStepEngagement(expanded && !locked && content !== null && !isGuest, journeyId, step.id, getToken, contentRef)
 
+  // The step's picture is made in the background after its lesson, so it can
+  // arrive a little later: look again a few times while the step is open.
+  useEffect(() => {
+    if (!expanded || locked || content === null || imageUrl || isGuest) return
+    let cancelled = false
+    const timers = [15_000, 40_000, 90_000].map(ms => setTimeout(async () => {
+      if (cancelled) return
+      try {
+        const token = await getToken()
+        if (!token) return
+        const res = await getStepContent(journeyId, step.id, token)
+        if (!cancelled && res.image_url) setImageUrl(res.image_url)
+      } catch { /* best effort */ }
+    }, ms))
+    return () => { cancelled = true; timers.forEach(clearTimeout) }
+  }, [expanded, locked, content, imageUrl, isGuest, journeyId, step.id, getToken])
+
   const handleExpand = () => {
     if (locked) return
     if (onExpandToggle) onExpandToggle(step.id)
@@ -93,6 +111,7 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
       const token = await getToken()
       const res = await getStepContent(journeyId, step.id, token ?? undefined)
       setContent(res.content)
+      setImageUrl(res.image_url ?? null)
       // Best-effort, non-blocking — a visual is a bonus, never a requirement
       // for the lesson to render (VISUAL_INTELLIGENCE_ENABLED is off by
       // default server-side, so this normally just returns "pending").
@@ -233,6 +252,15 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
               )}
               {content && !loadingContent && (
                 <div className="pt-4">
+                  {imageUrl && (
+                    <img
+                      src={imageUrl}
+                      alt={`Illustration: ${step.title}`}
+                      data-testid="step-illustration"
+                      loading="lazy"
+                      className="w-full max-h-72 object-cover rounded-2xl mb-4 border border-slate-200 dark:border-slate-800"
+                    />
+                  )}
                   <ListenButton text={content} className="-ml-2 mb-1" />
                   <div ref={contentRef}>
                     <MarkdownContent content={content} />
