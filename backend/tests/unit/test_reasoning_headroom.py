@@ -53,3 +53,25 @@ def test_retired_image_model_not_default():
     assert provider_service.DEFAULT_CONFIG["journey_image"]["model"] == "gpt-image-2.5-flare"
     assert provider_service.DEFAULT_CONFIG["visual_image"]["model"] == "gpt-image-2.5-flare"
     assert "gpt-image-2.5-flare" in provider_service.COST_PER_IMAGE
+
+
+# ── Production 2026-12-12, first course after the headroom change ─────────────
+
+def test_loader_keeps_first_object_when_model_keeps_writing():
+    from app.services.ai_service import _loads_ai_json
+    raw = '{"content": "Electrons drift slowly.", "n": 1}\n\n{"content": "revised", "n": 2}'
+    assert _loads_ai_json(raw) == {"content": "Electrons drift slowly.", "n": 1}
+
+
+def test_loader_still_rejects_broken_json():
+    import json
+    import pytest
+    from app.services.ai_service import _loads_ai_json
+    with pytest.raises(json.JSONDecodeError):
+        _loads_ai_json('{"content": "cut off')
+
+
+def test_planner_drops_unknown_fallback_modality():
+    from app.services.visual_planner_service import _normalize_plan_data
+    data = _normalize_plan_data({"fallbackModalities": ["native_diagram", "reusable_ecalt_visual"]})
+    assert data["fallbackModalities"] == ["native_diagram"]

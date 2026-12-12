@@ -198,7 +198,17 @@ def _loads_ai_json(raw: str):
     as-is — rarer in practice, and safer than risking the \\n\\n
     paragraph-break convention the frontend renderer depends on.
     """
-    return json.loads(_STRAY_BACKSLASH_RE.sub(r"\\\\", raw))
+    fixed = _STRAY_BACKSLASH_RE.sub(r"\\\\", raw)
+    try:
+        return json.loads(fixed)
+    except json.JSONDecodeError as exc:
+        # Reasoning models sometimes write a complete object and then keep going
+        # (a second copy, a revision, a note). Callers slice from the first "{"
+        # to the last "}", which spans both. Keep the first complete object.
+        if exc.msg != "Extra data":
+            raise
+        obj, _end = json.JSONDecoder().raw_decode(fixed.lstrip())
+        return obj
 
 
 def sanitize_step_diagrams(content: str) -> str:

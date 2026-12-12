@@ -190,6 +190,16 @@ def _normalize_plan_data(data: dict) -> dict:
         data.pop("aspect", None)
     if not isinstance(data.get("factual", True), bool):
         data["factual"] = True
+    # Backup modalities are advisory; drop values outside the schema (prod
+    # 2026-12-12: "reusable_ecalt_visual") instead of failing the whole plan.
+    from typing import get_args
+    from app.models.visual_schemas import VisualModality
+    allowed = set(get_args(VisualModality))
+    fallbacks = data.get("fallbackModalities")
+    if isinstance(fallbacks, list):
+        data["fallbackModalities"] = [m for m in fallbacks if m in allowed]
+    elif fallbacks is not None:
+        data.pop("fallbackModalities", None)
     return data
 
 
