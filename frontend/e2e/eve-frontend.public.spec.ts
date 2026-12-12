@@ -148,7 +148,9 @@ test('learner reports a diagram, it is taken down, the admin restores it', async
     await page.screenshot({ path: `${SHOTS}/05-learner-visual.png` })
     // Phone width: the diagram scrolls inside its card, the page does not.
     await page.setViewportSize({ width: 375, height: 812 })
+    await page.waitForTimeout(800) // let the layout settle after the resize
     await root.scrollIntoViewIfNeeded()
+    await expect(root).toContainText(/\S/) // the diagram drew something
     const phoneOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(phoneOverflow, 'no sideways scroll at 375px').toBeLessThanOrEqual(1)
     await page.screenshot({ path: `${SHOTS}/05b-learner-visual-375.png` })
