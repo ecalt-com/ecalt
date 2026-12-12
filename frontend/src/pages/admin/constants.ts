@@ -47,6 +47,8 @@ export const TABS = [
   { id: 'content',                 label: 'Content' },
   { id: 'marketplace',             label: 'Marketplace Queue' },
   { id: 'schools',                 label: 'Schools' },
+  { id: 'eve',                     label: 'Visual Engine' },
+  { id: 'reach',                   label: 'Reach Content' },
   { id: 'impersonation-log',       label: 'Impersonation Log' },
 ] as const
 

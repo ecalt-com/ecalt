@@ -144,7 +144,9 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
         {!isLast && <div className="step-connector flex-1 my-1" />}
       </div>
 
-      <div className={clsx('pb-8 flex-1', isLast && 'pb-0')}>
+      {/* min-w-0: without it a wide visual (a long process flow) stretches the card
+          past the column instead of scrolling inside VisualCard. */}
+      <div className={clsx('pb-8 flex-1 min-w-0', isLast && 'pb-0')}>
         <div
           className={clsx(
             'glass-card rounded-xl transition-all duration-200',
@@ -242,6 +244,7 @@ export default function StepNode({ step, index, isLast, journeyId, getToken, onT
                         stepId={step.id}
                         stepVisual={visual}
                         getToken={getToken}
+                        canReport={!isGuest}
                       />
                     </div>
                   )}

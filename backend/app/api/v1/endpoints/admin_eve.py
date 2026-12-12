@@ -65,6 +65,42 @@ def get_provenance(asset_id: str, _uid: str = Depends(get_admin_user)):
     return result
 
 
+# ── Template preview (Phase 4) ────────────────────────────────────────────────
+
+class TemplatePreview(BaseModel):
+    pattern: str = Field(..., min_length=2, max_length=40)
+    recipe: dict
+
+
+@router.post("/templates/preview")
+def preview_template(body: TemplatePreview, _uid: str = Depends(get_admin_user)):
+    """Check a recipe the way the planner does (schema + maths/physics checks)
+    and return it with the alt text and motion a learner would get. Nothing is
+    stored. Works whether or not EVE_TEMPLATES_V2_ENABLED is on, so the
+    renderers can be checked before the flag goes on."""
+    from pydantic import ValidationError
+
+    from app.models.visual_recipe_schemas import PATTERN_SCHEMAS, validate_recipe
+    from app.services import visual_presentation_service as present
+
+    if body.pattern not in PATTERN_SCHEMAS:
+        raise HTTPException(status_code=404, detail={"error": "unknown_pattern",
+                                                     "message": f"One of {sorted(PATTERN_SCHEMAS)}"})
+    try:
+        recipe = validate_recipe(body.pattern, body.recipe).model_dump()
+    except ValidationError as e:
+        errors = [err.get("msg", "") for err in e.errors()][:5]
+        raise HTTPException(status_code=422, detail={"error": "invalid_recipe", "message": "; ".join(errors)})
+    return {
+        "pattern": body.pattern,
+        "recipe": recipe,
+        "alt_text": present.alt_text(renderer_type=body.pattern, recipe=recipe, modality="native_render",
+                                     description=None, attribution=None),
+        "motion": present.motion(renderer_type=body.pattern, recipe=recipe, modality="native_render",
+                                 pedagogical_role=None),
+    }
+
+
 # ── QA review queue (Phase 2) ─────────────────────────────────────────────────
 
 class QADecision(BaseModel):

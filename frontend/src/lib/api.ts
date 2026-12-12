@@ -1,5 +1,5 @@
 import { getOfflineContent, getOfflineJourney, isNetworkFailure } from './offline'
-import type { Journey, JourneysResponse, ExploreRequest, SparkRequest, SparkResponse, SessionStatus, QuizQuestion, QuizSet, QuizHint, QuizResult, StepVisualResponse, VisualEventType } from './types'
+import type { Journey, JourneysResponse, ExploreRequest, SparkRequest, SparkResponse, SessionStatus, QuizQuestion, QuizSet, QuizHint, QuizResult, StepVisualResponse, VisualEventType, VisualReportReason } from './types'
 export type { LearnerPurpose, TopicExpertise, QuizVerdict } from './types'
 import { getImpersonationSessionId } from './impersonationStore'
 import { getParentUnlock, getProfileHeaderValue, requestParentUnlock } from './profileStore'
@@ -220,6 +220,16 @@ export const regenerateStepContent = (journeyId: string, stepId: string, token: 
 
 export const getStepVisual = (journeyId: string, stepId: string, token?: string): Promise<StepVisualResponse> =>
   request(`/api/v1/journeys/${journeyId}/steps/${stepId}/visual`, undefined, token)
+
+// EVE QA: a learner reports a visual. 202 {status:"reported"} means it was taken
+// down at once; {status:"disabled"} means QA is off (just thank them).
+export const reportStepVisual = (
+  journeyId: string,
+  stepId: string,
+  body: { vloId: string; reason: VisualReportReason; note?: string },
+  token?: string,
+): Promise<{ status: 'reported' | 'disabled' }> =>
+  request(`/api/v1/journeys/${journeyId}/steps/${stepId}/visual/report`, { method: 'POST', body: JSON.stringify(body) }, token)
 
 export const postVisualEvent = (
   journeyId: string,

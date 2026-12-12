@@ -148,6 +148,8 @@ export type VisualStrategy =
 export type VisualRendererType =
   | 'process_flow' | 'cycle' | 'cause_effect' | 'comparison' | 'timeline'
   | 'hierarchy' | 'part_to_whole' | 'before_after' | 'quantity_comparison' | 'progressive_sequence'
+  // EVE Phase 4 templates (backend flag EVE_TEMPLATES_V2_ENABLED)
+  | 'equation_reveal' | 'plot' | 'number_line' | 'scale_compare' | 'trajectory' | 'cutaway' | 'map_overlay'
 
 export interface StepVisualResponse {
   journey_id: string
@@ -165,7 +167,20 @@ export interface StepVisualResponse {
   asset_type?: string
   attribution?: string
   license_type?: string
+  // EVE Phase 4: screen-reader description for every ready visual, and a
+  // motion hint whose reduced-motion variant is always the static final frame.
+  alt_text?: string | null
+  motion?: VisualMotion | null
 }
+
+export interface VisualMotion {
+  kind: 'pan_zoom' | 'reveal' | 'trace' | 'none'
+  duration_ms?: number
+  step_ms?: number
+  reduced: 'static'
+}
+
+export type VisualReportReason = 'wrong' | 'confusing' | 'inappropriate' | 'broken' | 'other'
 
 export interface VisualConnection { from: string; to: string }
 
@@ -239,9 +254,77 @@ export interface ProgressiveSequenceRecipe {
   autoPlay: boolean
 }
 
+// ── EVE Phase 4 recipes (validated server-side: maths, physics, bounds) ──────
+
+export interface EquationRevealRecipe {
+  pattern: 'equation_reveal'
+  title: string
+  steps: { expression: string; explanation: string }[]
+}
+
+export interface PlotRecipe {
+  pattern: 'plot'
+  title: string
+  xLabel: string
+  yLabel: string
+  xRange: [number, number]
+  yRange?: [number, number] | null
+  series: { id: string; label: string; kind: 'function' | 'points'; expression?: string | null; points?: [number, number][] }[]
+  annotations?: { x: number; y: number; label: string; onSeries?: string | null }[]
+}
+
+export interface NumberLineRecipe {
+  pattern: 'number_line'
+  title: string
+  min: number
+  max: number
+  tick: number
+  marks?: { value: number; label?: string | null; style: 'closed' | 'open' }[]
+  intervals?: { start: number; end: number; includeStart: boolean; includeEnd: boolean; label?: string | null }[]
+  inequality?: string | null
+}
+
+export interface ScaleCompareRecipe {
+  pattern: 'scale_compare'
+  title: string
+  unit: string
+  items: { id: string; label: string; value: number }[]
+  logScale: boolean
+}
+
+export interface TrajectoryRecipe {
+  pattern: 'trajectory'
+  title: string
+  initialSpeed: number
+  launchAngleDeg: number
+  launchHeight?: number
+  gravity?: number
+  claimedRange?: number | null
+  claimedMaxHeight?: number | null
+  claimedFlightTime?: number | null
+}
+
+export interface CutawayRecipe {
+  pattern: 'cutaway'
+  title: string
+  subject: string
+  layers: { id: string; label: string; description?: string | null; thickness?: number | null }[]
+  thicknessUnit?: string | null
+}
+
+export interface MapOverlayRecipe {
+  pattern: 'map_overlay'
+  title: string
+  bounds: [number, number, number, number]
+  highlightCountries?: string[]
+  markers?: { id: string; label: string; lat: number; lon: number }[]
+}
+
 export type VisualRecipe =
   | ProcessFlowRecipe | CycleRecipe | CauseEffectRecipe | ComparisonRecipe | TimelineRecipe
   | HierarchyRecipe | PartToWholeRecipe | BeforeAfterRecipe | QuantityComparisonRecipe | ProgressiveSequenceRecipe
+  | EquationRevealRecipe | PlotRecipe | NumberLineRecipe | ScaleCompareRecipe | TrajectoryRecipe
+  | CutawayRecipe | MapOverlayRecipe
 
 export type VisualEventType =
   | 'visual_impression' | 'visual_started' | 'visual_completed'

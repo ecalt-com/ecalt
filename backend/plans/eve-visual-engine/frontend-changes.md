@@ -1,4 +1,6 @@
-# EVE — frontend changes (documented, not implemented)
+# EVE — frontend changes
+
+**Status (2026-12-12): implemented.** Admin → **Visual Engine** tab (`pages/admin/tabs/eve/`: Budget & switches, Review queue, Routing, Diagram types, Freshness & atoms) and **Reach Content** tab (`ReachTab.tsx`), API wrappers in `lib/eveApi.ts`. Learner side in `components/visual/`: the seven Phase 4 renderers, alt text, motion (`motion.ts`), "Report a problem" (`ReportVisual.tsx`). E2E: `frontend/e2e/eve-frontend.authed.spec.ts`. The sections below remain the contract.
 
 Backend work for EVE lands first; these are the admin-panel screens it needs. Test in dark mode.
 
@@ -92,6 +94,12 @@ Register each in `VisualLearningObject.tsx`'s `registry` by `renderer_type`, und
 - `trace`: animate along the path once over `duration_ms`.
 - Under `@media (prefers-reduced-motion: reduce)` (or `window.matchMedia`), always show the final, complete frame with no movement: that is what `reduced: "static"` means.
 
+### Template preview (added with the frontend)
+
+`POST /api/v1/admin/eve/templates/preview` `{pattern, recipe}` → `{pattern, recipe, alt_text, motion}` (admin only, nothing stored, works with `EVE_TEMPLATES_V2_ENABLED` off). 422 `invalid_recipe` with the failed check in `message` (e.g. "step 2 ('x = 5') does not follow from step 1"); 404 `unknown_pattern`. The admin "Diagram types" gallery draws each example through it.
+
+Implementation notes: root element is `role="img"` with `aria-label`, except renderers with their own controls (`progressive_sequence`, `equation_reveal`, `trajectory`, `cutaway`), which use `role="figure"` so screen readers can still reach the buttons. Maths is shown as formatted text (superscripts, √, ×), not KaTeX, to avoid a new dependency. The map uses `world-atlas` 110m + `topojson-client` + `d3-geo`, lazy-loaded; alpha-2 → numeric ids in `components/visual/isoNumeric.ts`.
+
 ### E2E (acceptance)
 
 Playwright on dev, dark mode: a test page or fixture journey that renders one recipe per new template (use the `VALID` recipes), with a screenshot of each, and checks `aria-label` equals `alt_text`. Then set `EVE_TEMPLATES_V2_ENABLED=true` on dev.
@@ -122,9 +130,8 @@ Admin area, new "Reach content" tab.
 - **Trends** (`GET .../track-b/trends`), **Calendar** form (`POST .../track-b/calendar` `{key, title, summary, date}`), **Run now** (`POST .../track-b/run`), **Platform specs** editor (`PUT .../track-b/platform-specs/{platform}`).
 E2E (dark mode, dev): run now (dry run), approve a pack, publish, see `dry_run` receipts.
 
-## Bug found while recording (7 December): a wide visual slides under the AI Tutor
+## Bug found while recording (7 December): a wide visual slides under the AI Tutor — FIXED 2026-12-12
 
-- **Where:** `pages/Journey.tsx`, desktop layout (`lg` and up). The lesson column and the sticky AI Tutor panel (`w-80 xl:w-96 shrink-0`) are flex siblings.
-- **What happens:** a `process_flow` visual whose step chips don't wrap (5+ chips) is wider than the column. The column has no `min-w-0`, so the flex item grows to fit it, and the lesson text and the diagram run underneath the tutor panel. At 1280 px wide the right half of the diagram is hidden. Seen in `frontend/e2e/eve-learner-walkthrough.public.spec.ts` on a volcano journey ("The Bubbles That Push Back").
-- **Fix:** add `min-w-0` (with `flex-1`) to the lesson column in `Journey.tsx`. `ProcessFlowRenderer` deliberately doesn't wrap (`w-max`, see its comment) and relies on `VisualCard`'s `overflow-x-auto`, but that only works when every flex ancestor can shrink. Still happens at 1600 px with a 7-step flow. Below `lg` (tutor hidden, 1000 px) it is worse: the lesson text and the diagram run off the right edge of the page. So a long flow is cut off at every width; fix before relying on long process flows.
-- **Check:** with the fix, the learner walkthrough at 1280 px shows the whole diagram beside the tutor. Also check the 375 px layout.
+- **Where:** the journey page on desktop and narrow screens. A `process_flow` visual whose step chips don't wrap (5+ chips) is wider than the lesson column.
+- **Cause:** in `components/StepNode.tsx` the step card's column (`pb-8 flex-1`) is a flex item with no `min-w-0`, so it grew to the diagram's width instead of letting `VisualCard`'s `overflow-x-auto` scroll it. (The lesson column in `Journey.tsx` already had `min-w-0`; the earlier note blamed it wrongly.)
+- **Fix:** `min-w-0` on that column. A long flow now scrolls sideways inside its own card at every width.

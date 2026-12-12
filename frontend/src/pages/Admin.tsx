@@ -28,6 +28,8 @@ import { NotificationTemplatesTab } from './admin/tabs/NotificationTemplatesTab'
 import { ImpersonationLogTab } from './admin/tabs/ImpersonationLogTab'
 import { MarketplaceQueueTab } from './admin/tabs/MarketplaceQueueTab'
 import { SchoolsTab } from './admin/tabs/SchoolsTab'
+import { EveTab } from './admin/tabs/eve/EveTab'
+import { ReachTab } from './admin/tabs/eve/ReachTab'
 
 
 export default function Admin() {
@@ -613,6 +615,10 @@ export default function Admin() {
           {tab === 'schools' && (
             <SchoolsTab getToken={getToken} />
           )}
+
+          {tab === 'eve' && <EveTab getToken={getToken} />}
+
+          {tab === 'reach' && <ReachTab getToken={getToken} />}
 
           {tab === 'impersonation-log' && (
             <ImpersonationLogTab getToken={getToken} />

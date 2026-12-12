@@ -17,7 +17,7 @@ ECALT is a React + TypeScript SPA built with Vite and deployed on Vercel. It is 
 | Styling | Tailwind CSS v3 (`darkMode: 'class'`) + CSS vars in `index.css` |
 | Auth | Firebase v12 — Google popup sign-in; school staff can also use Microsoft when `VITE_MICROSOFT_SIGNIN=true`. Children use **profiles** on the parent's login (see Family profiles) |
 | Payments | Stripe (global, redirect checkout) + Razorpay (India, in-page checkout.js) |
-| Diagrams | mermaid v11 (step diagrams, `securityLevel: 'strict'`), D3 v7 (constellation map) |
+| Diagrams | mermaid v11 (step diagrams, `securityLevel: 'strict'`), D3 v7 (constellation map, `d3-geo` for map visuals), `world-atlas` + `topojson-client` |
 | Icons / classes | lucide-react, clsx |
 | SEO | react-helmet-async |
 | Observability | Sentry `@sentry/react`, Vercel Analytics + Speed Insights — both filtered by `lib/telemetryPrivacy.ts` (no events from school students or student pages; URLs lose query/fragment) |
@@ -233,7 +233,7 @@ Children CRUD, link-request approve/decline, card verification (start/confirm), 
 - `JourneyTutor` is an SSE tutor chat scoped to the journey.
 
 ### Visual Learning Objects (`components/visual/`)
-`VisualLearningObject` maps backend `renderer_type` → renderer via a plain registry object. Unknown types render nothing (forward-compat). To add a pattern: create `renderers/XRenderer.tsx` and register one line. Interaction/completion events go through `telemetry.ts` → `postVisualEvent`. All visual features are gated by backend `VISUAL_*` flags — a disabled flag means the API returns no visual.
+`VisualLearningObject` maps backend `renderer_type` → renderer via a plain registry object. Unknown types render nothing (forward-compat). To add a pattern: create `renderers/XRenderer.tsx` and register one line. Interaction/completion events go through `telemetry.ts` → `postVisualEvent`. All visual features are gated by backend `VISUAL_*` flags — a disabled flag means the API returns no visual. The visual's root (`RecipeView`, `data-testid="visual-root"`) carries the server's `alt_text` (`role="img"`, or `role="figure"` for renderers with controls); `motion.ts` plays `motion` (`reveal`/`trace`/`pan_zoom`) and always shows the static final frame under reduce-motion. `ReportVisual` ("Report a problem", signed-in only) posts to `/visual/report`; a 202 `reported` hides the visual. EVE Phase 4 renderers: `equation_reveal`, `plot`, `number_line`, `scale_compare`, `trajectory`, `cutaway`, `map_overlay` (lazy chunk with `world-atlas` shapes); maths display/evaluation in `mathText.tsx` (a port of the backend grammar, no eval). The step card column in `StepNode` needs `min-w-0` or wide visuals stretch the page.
 
 ### MarkdownContent + diagrams
 Custom renderer (no markdown lib). First peels out one ` ```mermaid ` fence or one inline `<svg>` (server-sanitized) so the block splitter can't break it; `StepDiagram.MermaidDiagram` renders mermaid with `securityLevel: 'strict'`, theme-aware via `isDark`. Then handles `##` headings, `- ` lists, `**bold**`, and "Try This" callouts; anything else is a paragraph. Diagram failures degrade to nothing.
@@ -245,7 +245,7 @@ Custom renderer (no markdown lib). First peels out one ` ```mermaid ` fence or o
 Backend returns 402 with `detail = { error, upgrade_url: '/pricing' }`. Chat → `UpgradePrompt`; step content → `StepUpgradePanel`; Explore → error block.
 
 ### Admin (`pages/Admin.tsx` + `pages/admin/`)
-Tabs: Overview, Plans, AI Providers, Prompts, Notification Templates, Users (with `UserDetailPanel` + impersonation), Coupons, Revenue, Retention, Funnel, Content, Marketplace Queue, Schools (create/suspend/terminate schools, seats, AI budget, owner invites; says so when the backend's `SCHOOLS_ENABLED` is off), Impersonation Log. Data loading lives in `admin/hooks/useAdminData.ts`. Edits are local until "Save". Add a new tab as `admin/tabs/XTab.tsx` and register it in `Admin.tsx`.
+Tabs: Overview, Plans, AI Providers, Prompts, Notification Templates, Users (with `UserDetailPanel` + impersonation), Coupons, Revenue, Retention, Funnel, Content, Marketplace Queue, Schools (create/suspend/terminate schools, seats, AI budget, owner invites; says so when the backend's `SCHOOLS_ENABLED` is off), **Visual Engine** (`admin/tabs/eve/EveTab.tsx`: EVE budget + kill switches + knobs + provenance, QA review queue, routing share, diagram-type gallery via `POST /admin/eve/templates/preview`, freshness topics/facts/atoms), **Reach Content** (`admin/tabs/eve/ReachTab.tsx`: Track B packs, approve/reject/publish, publisher status, trends, calendar, platform rules), Impersonation Log. EVE wrappers live in `lib/eveApi.ts`. Data loading lives in `admin/hooks/useAdminData.ts`. Edits are local until "Save". Add a new tab as `admin/tabs/XTab.tsx` and register it in `Admin.tsx`.
 
 **AI prompts edited in the Prompts tab live in the DB (`ai_provider_config`) — they override code defaults in the backend.**
 

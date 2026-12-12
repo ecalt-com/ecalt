@@ -281,3 +281,45 @@ class TestEndpoint:
             app.dependency_overrides.clear()
         assert body["alt_text"].startswith("Solve. Worked steps:")
         assert body["motion"] == {"kind": "reveal", "step_ms": 900, "reduced": "static"}
+
+
+class TestAdminTemplatePreview:
+    @pytest.fixture
+    def client(self):
+        from fastapi.testclient import TestClient
+
+        from app.core.auth import get_admin_user
+        from app.main import app
+        app.dependency_overrides[get_admin_user] = lambda: "admin-1"
+        yield TestClient(app)
+        app.dependency_overrides.clear()
+
+    @pytest.mark.parametrize("pattern", TEMPLATE_V2_PATTERNS)
+    def test_valid_recipe_returns_alt_text_and_motion(self, client, pattern):
+        r = client.post("/api/v1/admin/eve/templates/preview", json={"pattern": pattern, "recipe": VALID[pattern]})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["pattern"] == pattern and body["recipe"]["pattern"] == pattern
+        assert body["alt_text"] and body["motion"]["reduced"] == "static"
+
+    def test_trajectory_traces(self, client):
+        r = client.post("/api/v1/admin/eve/templates/preview", json={"pattern": "trajectory", "recipe": VALID["trajectory"]})
+        assert r.json()["motion"]["kind"] == "trace"
+
+    def test_bad_maths_is_refused(self, client):
+        bad = {**VALID["equation_reveal"], "steps": [{"expression": "2x + 3 = 7", "explanation": "a"},
+                                                     {"expression": "x = 5", "explanation": "b"}]}
+        r = client.post("/api/v1/admin/eve/templates/preview", json={"pattern": "equation_reveal", "recipe": bad})
+        assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_recipe"
+        assert "does not follow" in r.json()["detail"]["message"]
+
+    def test_unknown_pattern(self, client):
+        r = client.post("/api/v1/admin/eve/templates/preview", json={"pattern": "hologram", "recipe": {}})
+        assert r.status_code == 404
+
+    def test_admin_only(self):
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+        r = TestClient(app).post("/api/v1/admin/eve/templates/preview", json={"pattern": "plot", "recipe": {}})
+        assert r.status_code in (401, 403)

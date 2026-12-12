@@ -1,5 +1,6 @@
 import type { StepVisualResponse } from '../../../lib/types'
 import { VisualCard } from '../shared'
+import { usePanZoom } from '../motion'
 
 interface Props {
   stepVisual: StepVisualResponse
@@ -13,6 +14,7 @@ const VIDEO_TYPES = new Set(['mp4', 'webm'])
 // yet (Phase 7 is deliberately unimplemented server-side), but the <video>
 // branch costs nothing to have ready.
 export default function ImageRenderer({ stepVisual }: Props) {
+  const panZoom = usePanZoom(stepVisual.motion)
   if (!stepVisual.asset_url) return null
   const isVideo = stepVisual.asset_type ? VIDEO_TYPES.has(stepVisual.asset_type) : false
   const isGenerated = stepVisual.license_type === 'generated'
@@ -25,14 +27,16 @@ export default function ImageRenderer({ stepVisual }: Props) {
             src={stepVisual.asset_url}
             controls
             playsInline
+            aria-label={stepVisual.alt_text || undefined}
             className="w-full h-auto max-h-[420px] object-contain"
           />
         ) : (
           <img
             src={stepVisual.asset_url}
-            alt="Illustration for this lesson"
+            alt={stepVisual.alt_text || 'Illustration for this lesson'}
             loading="lazy"
             className="w-full h-auto max-h-[420px] object-contain"
+            style={panZoom}
           />
         )}
       </div>
