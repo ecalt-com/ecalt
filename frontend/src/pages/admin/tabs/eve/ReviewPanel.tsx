@@ -36,7 +36,7 @@ function QueueItem({ item, onDecide, busy }: { item: QaItem; onDecide: (decision
   const failed = events.filter((e) => e.stage !== 'report' && e.passed === false)
   const reports = events.filter((e) => e.stage === 'report')
   return (
-    <article className="rounded-xl border border-slate-200 dark:border-slate-700/50 p-4 space-y-3" data-testid="qa-item">
+    <article className="rounded-xl border border-slate-200 dark:border-slate-700/50 p-4 space-y-3" data-testid="qa-item" data-vlo={item.vlo_id}>
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="violet">{item.renderer_type ?? item.modality}</Badge>
         <span className="text-xs font-medium text-slate-700 dark:text-slate-200">{item.concept_key}</span>

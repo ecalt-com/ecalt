@@ -1,6 +1,6 @@
 # EVE — frontend changes
 
-**Status (2026-12-12): implemented.** Admin → **Visual Engine** tab (`pages/admin/tabs/eve/`: Budget & switches, Review queue, Routing, Diagram types, Freshness & atoms) and **Reach Content** tab (`ReachTab.tsx`), API wrappers in `lib/eveApi.ts`. Learner side in `components/visual/`: the seven Phase 4 renderers, alt text, motion (`motion.ts`), "Report a problem" (`ReportVisual.tsx`). E2E: `frontend/e2e/eve-frontend.authed.spec.ts`. The sections below remain the contract.
+**Status (2026-12-12): implemented.** Admin → **Visual Engine** tab (`pages/admin/tabs/eve/`: Budget & switches, Review queue, Routing, Diagram types, Freshness & atoms) and **Reach Content** tab (`ReachTab.tsx`), API wrappers in `lib/eveApi.ts`. Learner side in `components/visual/`: the seven Phase 4 renderers, alt text, motion (`motion.ts`), "Report a problem" (`ReportVisual.tsx`). E2E: `frontend/e2e/eve-frontend.public.spec.ts`. The sections below remain the contract.
 
 Backend work for EVE lands first; these are the admin-panel screens it needs. Test in dark mode.
 
