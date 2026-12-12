@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { Send, Sparkles, ChevronDown } from 'lucide-react'
+import { Send, Sparkles, ChevronDown, Minus } from 'lucide-react'
 import clsx from 'clsx'
 import ListenButton from '../ListenButton'
 import MicButton from '../MicButton'
@@ -22,6 +22,8 @@ interface JourneyTutorProps {
   currentStepTitle: string | null
   getToken: () => Promise<string | null>
   onClose?: () => void
+  /** Desktop sidebar: collapse the panel to a floating button. */
+  onMinimize?: () => void
 }
 
 const SUGGESTION_CHIPS = [
@@ -48,6 +50,7 @@ export default function JourneyTutor({
   currentStepTitle,
   getToken,
   onClose,
+  onMinimize,
 }: JourneyTutorProps) {
   const { isLimited, refresh: refreshSubscription } = useSubscription()
   const [messages, setMessages] = useState<Message[]>([])
@@ -225,6 +228,17 @@ export default function JourneyTutor({
             <div className="shrink-0 px-2 py-0.5 rounded-full bg-white/15 border border-white/20">
               <span className="text-[10px] text-white font-semibold uppercase tracking-wider">Live</span>
             </div>
+          )}
+          {onMinimize && (
+            <button
+              type="button"
+              onClick={onMinimize}
+              className="shrink-0 w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors"
+              aria-label="Minimise tutor"
+              title="Minimise tutor"
+            >
+              <Minus size={15} />
+            </button>
           )}
         </div>
       </div>

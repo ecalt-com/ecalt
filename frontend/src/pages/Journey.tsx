@@ -126,6 +126,14 @@ export default function Journey() {
   const [showCompletion, setShowCompletion] = useState(false)
   const [expandedStepId, setExpandedStepId] = useState<string | null>(null)
   const [tutorOpen, setTutorOpen] = useState(false)
+  // Desktop tutor sidebar can be minimised to a floating button; remembered per device.
+  const [tutorMinimized, setTutorMinimized] = useState(() => {
+    try { return localStorage.getItem('ecalt.tutorMinimized') === '1' } catch { return false }
+  })
+  const setTutorMinimizedSaved = (v: boolean) => {
+    setTutorMinimized(v)
+    try { localStorage.setItem('ecalt.tutorMinimized', v ? '1' : '0') } catch { /* private mode */ }
+  }
   const [liked, setLiked] = useState(false)
   const [likeCount, setLikeCount] = useState(0)
   const [liking, setLiking] = useState(false)
@@ -369,7 +377,7 @@ export default function Journey() {
 
       <Navigation />
 
-      <div className="relative min-h-screen pt-20 sm:pt-24 pb-24 lg:pb-6 px-4 sm:px-6">
+      <div className="relative min-h-screen pt-20 sm:pt-24 pb-24 lg:pb-6 px-4 md:px-8">
         <div className="max-w-7xl mx-auto flex gap-6 items-start">
         {/* Journey content column */}
         <div className="flex-1 min-w-0 max-w-3xl">
@@ -629,19 +637,37 @@ export default function Journey() {
 
         {/* Tutor sidebar — desktop/large iPad */}
         {user && journey && journey.tutor_enabled !== false && (
-          <div className="hidden lg:flex flex-col w-80 xl:w-96 shrink-0 sticky top-24 h-[calc(100dvh-8rem)]">
+          <div
+            className={`${tutorMinimized ? 'hidden' : 'hidden lg:flex'} flex-col w-80 xl:w-96 shrink-0 ml-auto sticky top-24 h-[calc(100dvh-8rem)]`}
+            data-testid="tutor-sidebar"
+          >
             {/* This height + the page's lg:pb-6 keep the panel below the fixed nav
-                even at the end of a short journey (sticky stops at the row's bottom). */}
+                even at the end of a short journey (sticky stops at the row's bottom).
+                ml-auto puts its right edge on the nav bar's right edge. Minimising
+                only hides it, so the conversation is kept. */}
             <JourneyTutor
               journeyId={id!}
               journeyTitle={journey.title}
               currentStepId={expandedStepId}
               currentStepTitle={steps.find(s => s.id === expandedStepId)?.title ?? null}
               getToken={getToken}
+              onMinimize={() => setTutorMinimizedSaved(true)}
             />
           </div>
         )}
         </div>{/* end flex wrapper */}
+
+        {/* Tutor minimised on desktop: a floating button brings it back */}
+        {user && journey && journey.tutor_enabled !== false && tutorMinimized && (
+          <button
+            onClick={() => setTutorMinimizedSaved(false)}
+            className="hidden lg:flex fixed bottom-6 right-6 xl:right-8 z-30 items-center gap-2 pl-4 pr-5 py-3 rounded-2xl bg-violet-600 text-white shadow-xl shadow-violet-500/30 hover:bg-violet-500 active:scale-95 transition-all"
+            aria-label="Open the AI tutor"
+          >
+            <MessageCircle size={16} />
+            <span className="text-sm font-semibold">Ask Tutor</span>
+          </button>
+        )}
 
         {/* Tutor — mobile/iPad floating button + bottom-sheet overlay */}
         {user && journey && journey.tutor_enabled !== false && (
