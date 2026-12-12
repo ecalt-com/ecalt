@@ -31,7 +31,7 @@ export default function CutawayRenderer({ recipe, motion, onInteraction }: {
 
   return (
     <VisualCard>
-      <VisualTitle>{recipe.title}</VisualTitle>
+      <VisualTitle keepCase>{recipe.title}</VisualTitle>
       <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-start">
         <svg viewBox={`0 0 ${2 * R + 8} ${2 * R + 8}`} className="w-48 h-48 shrink-0" aria-hidden="true">
           {layers.map((l, i) => i < count && (
@@ -57,6 +57,9 @@ export default function CutawayRenderer({ recipe, motion, onInteraction }: {
                 >
                   <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: FILLS[i % FILLS.length] }} />
                   <span className="font-medium text-slate-700 dark:text-slate-200">{l.label}</span>
+                  {toScale && radii[i] - (radii[i + 1] ?? 0) < R * 0.02 && (
+                    <span className="text-[10px] text-slate-400">(too thin to see at this scale)</span>
+                  )}
                   {l.thickness != null && (
                     <span className="ml-auto text-slate-400 tabular-nums">{fmtNumber(l.thickness)} {recipe.thicknessUnit}</span>
                   )}

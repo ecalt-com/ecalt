@@ -20,7 +20,7 @@ export default function NumberLineRenderer({ recipe }: { recipe: NumberLineRecip
 
   return (
     <VisualCard>
-      <VisualTitle>{recipe.title}</VisualTitle>
+      <VisualTitle keepCase>{recipe.title}</VisualTitle>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[600px] h-auto text-slate-500 dark:text-slate-400" aria-hidden="true">
         <defs>
           <marker id="nl-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">

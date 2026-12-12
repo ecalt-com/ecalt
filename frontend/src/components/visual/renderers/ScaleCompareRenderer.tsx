@@ -17,10 +17,10 @@ export default function ScaleCompareRenderer({ recipe }: { recipe: ScaleCompareR
   return (
     <VisualCard>
       <div className="flex items-start justify-between gap-2">
-        <VisualTitle>{recipe.title}</VisualTitle>
+        <VisualTitle keepCase>{recipe.title}</VisualTitle>
         {recipe.logScale && (
-          <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-300 text-amber-700 bg-amber-50 dark:border-amber-500/30 dark:text-amber-300 dark:bg-amber-500/10">
-            Log scale: each mark is 10× the last
+          <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold px-2 py-0.5 rounded-full border border-amber-300 text-amber-700 bg-amber-50 dark:border-amber-500/30 dark:text-amber-300 dark:bg-amber-500/10" title="Each mark on the axis is 10 times the one before">
+            Log scale (×10 per mark)
           </span>
         )}
       </div>

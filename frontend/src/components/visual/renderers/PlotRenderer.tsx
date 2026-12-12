@@ -52,7 +52,7 @@ export default function PlotRenderer({ recipe }: { recipe: PlotRecipe }) {
 
   return (
     <VisualCard>
-      <VisualTitle>{recipe.title}</VisualTitle>
+      <VisualTitle keepCase>{recipe.title}</VisualTitle>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[560px] h-auto text-slate-400 dark:text-slate-500" aria-hidden="true">
         <defs><clipPath id="plot-area"><rect x={M.l} y={M.t} width={W - M.l - M.r} height={H - M.t - M.b} /></clipPath></defs>
         {yt.map((v) => (

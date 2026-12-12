@@ -146,6 +146,13 @@ test('learner reports a diagram, it is taken down, the admin restores it', async
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow, 'page does not scroll sideways').toBeLessThanOrEqual(1)
     await page.screenshot({ path: `${SHOTS}/05-learner-visual.png` })
+    // Phone width: the diagram scrolls inside its card, the page does not.
+    await page.setViewportSize({ width: 375, height: 812 })
+    await root.scrollIntoViewIfNeeded()
+    const phoneOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(phoneOverflow, 'no sideways scroll at 375px').toBeLessThanOrEqual(1)
+    await page.screenshot({ path: `${SHOTS}/05b-learner-visual-375.png` })
+    await page.setViewportSize({ width: 1000, height: 860 })
 
     // Report it.
     await page.getByRole('button', { name: 'Report a problem' }).click()

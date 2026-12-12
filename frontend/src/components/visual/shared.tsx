@@ -11,9 +11,11 @@ export function VisualCard({ children }: { children: ReactNode }) {
   )
 }
 
-export function VisualTitle({ children }: { children: ReactNode }) {
+// `keepCase` for maths and science titles: upper-casing turns "x > -1" into
+// "X > -1", which is a different variable.
+export function VisualTitle({ children, keepCase = false }: { children: ReactNode; keepCase?: boolean }) {
   return (
-    <h4 className="text-xs font-semibold uppercase tracking-widest text-violet-500 dark:text-violet-400 mb-3">
+    <h4 className={`text-xs font-semibold text-violet-500 dark:text-violet-400 mb-3 ${keepCase ? 'tracking-wide' : 'uppercase tracking-widest'}`}>
       {children}
     </h4>
   )

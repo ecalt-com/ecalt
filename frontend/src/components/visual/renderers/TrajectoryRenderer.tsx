@@ -38,7 +38,7 @@ export default function TrajectoryRenderer({ recipe, motion }: { recipe: Traject
   return (
     <VisualCard>
       <div className="flex items-start justify-between gap-2">
-        <VisualTitle>{recipe.title}</VisualTitle>
+        <VisualTitle keepCase>{recipe.title}</VisualTitle>
         {canReplay && done && (
           <button type="button" onClick={replay} className="text-[11px] text-slate-400 hover:text-violet-500 flex items-center gap-1">
             <RotateCcw size={11} /> Replay

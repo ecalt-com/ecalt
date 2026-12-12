@@ -44,7 +44,7 @@ export default function MapOverlayRenderer({ recipe }: { recipe: MapOverlayRecip
 
   return (
     <VisualCard>
-      <VisualTitle>{recipe.title}</VisualTitle>
+      <VisualTitle keepCase>{recipe.title}</VisualTitle>
       <div className="relative w-full max-w-[600px]">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto rounded-xl bg-sky-50 dark:bg-slate-900/60" aria-hidden="true">
           {countries?.features.map((f, i) => (
