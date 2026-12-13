@@ -123,3 +123,67 @@ def verify_webhook_signature(payload: bytes, signature: str) -> bool:
         hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(expected, signature)
+
+
+class PurchaseVerificationError(Exception):
+    """A Razorpay purchase could not be confirmed. `status` is the HTTP status to return."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _notes(entity: dict) -> dict:
+    notes = entity.get("notes") or {}
+    return notes if isinstance(notes, dict) else {}
+
+
+def resolve_verified_plan(
+    uid: str,
+    payment_id: str,
+    order_id: str | None = None,
+    subscription_id: str | None = None,
+) -> str:
+    """Confirm with Razorpay that `payment_id` is captured money for `uid`, and return
+    the plan the purchase was created for.
+
+    The plan comes from the notes our server wrote on the order or subscription
+    when it was created, never from the browser. Call only after the checkout
+    signature has been verified.
+    """
+    client = get_razorpay_client()
+    try:
+        payment = client.payment.fetch(payment_id)
+        if subscription_id:
+            parent = client.subscription.fetch(subscription_id)
+        else:
+            parent = client.order.fetch(order_id)
+    except Exception as e:
+        logger.error("razorpay.verify.fetch_failed payment_id=%s error=%s", payment_id, type(e).__name__)
+        raise PurchaseVerificationError(503, "Could not verify payment status with Razorpay") from e
+
+    if payment.get("status") != "captured":
+        raise PurchaseVerificationError(402, "Payment not yet captured")
+
+    if not subscription_id:
+        if payment.get("order_id") != order_id:
+            raise PurchaseVerificationError(400, "Payment and order ID mismatch")
+        if payment.get("amount") != parent.get("amount") or payment.get("currency") != parent.get("currency"):
+            logger.error(
+                "razorpay.verify.amount_mismatch payment_id=%s order_id=%s", payment_id, order_id
+            )
+            raise PurchaseVerificationError(400, "Payment amount does not match the order")
+
+    notes = _notes(parent)
+    if notes.get("uid") != uid:
+        logger.warning(
+            "razorpay.verify.uid_mismatch uid=%s ref=%s", uid, subscription_id or order_id
+        )
+        raise PurchaseVerificationError(403, "This payment belongs to a different account")
+
+    plan_id = notes.get("plan_id")
+    if not plan_id:
+        logger.error("razorpay.verify.no_plan ref=%s", subscription_id or order_id)
+        raise PurchaseVerificationError(400, "Purchase has no plan attached")
+    return plan_id

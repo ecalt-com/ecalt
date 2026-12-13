@@ -1,0 +1,32 @@
+# Global Payments — Frontend Changes
+
+Backend plan: [README.md](README.md). Frontend lives in `../../frontend` (Vite/React on Vercel). Nothing here is built yet.
+
+## Hotfix (phase H)
+- No change needed. `Pricing.tsx` keeps sending `plan_id` to `/subscriptions/razorpay/verify`; the server stops trusting it.
+- Add `prefill.contact` (parent phone in `+91…` format) to Razorpay options when we have it.
+
+## Phase 1: checkout sessions
+- `Pricing.tsx`: replace `POST /subscriptions/checkout` with `POST /payments/checkout-sessions` `{product_id, idempotency_key}`. Generate the key once per click (`crypto.randomUUID()`) and reuse it on retries of the same click.
+- Razorpay handler: post the three ids + signature to `POST /payments/checkout-sessions/{id}/confirm`, then navigate to `/welcome?session={id}`.
+- Stripe: `success_url` becomes `/welcome?session={id}`; `Welcome.tsx` calls the same confirm route instead of `/subscriptions/sync`.
+- `Welcome.tsx`: render only from `GET /payments/checkout-sessions/{id}`. States: `paid` → welcome; `confirming` → "Confirming your payment…" and poll with backoff (1, 2, 4, 8 … s, about 60 s total); `failed` → retry and change-method buttons; `quarantined` → "We're checking this payment; you won't be charged twice", support link.
+- Client `payment.failed` handler: telemetry only (send code/reason/step to the backend log endpoint); no state change.
+- Replace the `alert()` calls with inline messages.
+
+## Phase 2: failures and refunds
+- Failure messages by class (decline, 3DS abandoned, bank timeout, insufficient funds): suggest another method; "if money was debited it returns in 5–7 working days" with the payment reference.
+- Account page: **My purchases** list (intents, status, receipts, refund status with ETA and bank reference once present).
+- Admin: **Refunds** tab (request with reason code, approve as a second admin above the threshold, remedy-ladder status), **Payments health** (DLQ, quarantined intents, failure rates, webhook lag) and event replay.
+
+## Phase 3: subscriptions and dunning
+- Banner when the plan is `past_due` with grace remaining: "Payment failed, update your card" with the card-change link (Razorpay hosted link or Stripe billing portal URL from the backend).
+- Banner when halted / grace expired: "Access paused, fix payment to resume".
+- Manage subscription: cancel, pause, resume (period-end semantics shown in the copy).
+
+## Phase 4: one-time products
+- Pricing shows one-time products from `GET /payments/catalog` (server picks currency by region).
+- Admin Plans tab: manage `products` and `prices` per provider and currency.
+
+## E2E (per phase, dark mode)
+Playwright against the Vercel dev deployment + Railway dev with test keys: Razorpay test-mode success, failure and close-tab-before-handler; Stripe test card success, decline and 3DS. Record in dark mode.

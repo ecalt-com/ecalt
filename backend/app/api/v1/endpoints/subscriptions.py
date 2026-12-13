@@ -156,9 +156,11 @@ def sync_subscription(
                 sub = None
             else:
                 sub = session.subscription
+            plan_id = None
             if sub:
                 price_id = sub.items.data[0].price.id
                 plan_id = _stripe_price_to_plan(price_id)
+            if sub and plan_id:
                 item = sub.items.data[0]
                 try:
                     period_start = datetime.datetime.fromtimestamp(item.current_period_start)
@@ -289,7 +291,8 @@ def _razorpay_checkout(uid: str, plan_id: str, row) -> dict:
 class RazorpayVerifyRequest(BaseModel):
     razorpay_payment_id: str
     razorpay_signature: str
-    plan_id: str
+    # Ignored for the grant: the plan is read from the order/subscription notes.
+    plan_id: str | None = None
     # Subscription flow sends subscription_id; order/fallback flow sends order_id
     razorpay_subscription_id: str | None = None
     razorpay_order_id: str | None = None
@@ -307,7 +310,9 @@ def verify_razorpay_payment(
             detail="Provide razorpay_subscription_id (subscription flow) or razorpay_order_id (order flow)",
         )
 
-    from app.services.razorpay_service import verify_razorpay_signature, get_razorpay_client
+    from app.services.razorpay_service import (
+        PurchaseVerificationError, resolve_verified_plan, verify_razorpay_signature,
+    )
     if not verify_razorpay_signature(ref_id, body.razorpay_payment_id, body.razorpay_signature):
         raise HTTPException(status_code=400, detail="Invalid payment signature")
 
@@ -321,28 +326,29 @@ def verify_razorpay_payment(
             if cur.fetchone():
                 raise HTTPException(status_code=409, detail="Payment already processed")
 
-    # Order flow: confirm the payment is actually captured with Razorpay before granting access.
-    # Signature alone only proves the response came from Razorpay checkout — not that money settled.
-    if body.razorpay_order_id and not body.razorpay_subscription_id:
-        try:
-            client = get_razorpay_client()
-            payment = client.payment.fetch(body.razorpay_payment_id)
-            if payment.get("status") != "captured":
-                raise HTTPException(status_code=402, detail="Payment not yet captured")
-            if payment.get("order_id") != body.razorpay_order_id:
-                raise HTTPException(status_code=400, detail="Payment and order ID mismatch")
-        except HTTPException:
-            raise
-        except Exception:
-            logger.error(
-                "razorpay.verify.fetch_failed",
-                extra={"uid": uid, "payment_id": body.razorpay_payment_id},
-            )
-            raise HTTPException(status_code=503, detail="Could not verify payment status with Razorpay")
+    # The signature only proves the ids came from Razorpay Checkout. Confirm with
+    # Razorpay that the money is captured, that the purchase was made for this
+    # account, and take the plan from the notes our server wrote when it created
+    # the order or subscription. body.plan_id is never trusted.
+    try:
+        plan_id = resolve_verified_plan(
+            uid,
+            body.razorpay_payment_id,
+            order_id=None if body.razorpay_subscription_id else body.razorpay_order_id,
+            subscription_id=body.razorpay_subscription_id,
+        )
+    except PurchaseVerificationError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+
+    if body.plan_id and body.plan_id != plan_id:
+        logger.warning(
+            "razorpay.verify.plan_mismatch",
+            extra={"uid": uid, "claimed": body.plan_id, "purchased": plan_id},
+        )
 
     upsert_subscription_from_stripe(
         uid=uid,
-        plan_id=body.plan_id,
+        plan_id=plan_id,
         razorpay_subscription_id=body.razorpay_subscription_id,
         razorpay_last_payment_id=body.razorpay_payment_id,
         payment_gateway="razorpay",
@@ -360,7 +366,8 @@ async def razorpay_webhook(request: Request):
 
     from app.services.razorpay_service import verify_webhook_signature
     if not verify_webhook_signature(payload, sig):
-        raise HTTPException(status_code=400, detail="Invalid webhook signature")
+        logger.warning("razorpay.webhook.bad_signature")
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
     try:
         event = json.loads(payload)
@@ -440,7 +447,8 @@ async def stripe_webhook(request: Request):
     try:
         event = stripe.Webhook.construct_event(payload, sig_header, settings.STRIPE_WEBHOOK_SECRET)
     except (stripe.error.SignatureVerificationError, ValueError):
-        raise HTTPException(status_code=400, detail="Invalid webhook signature")
+        logger.warning("stripe.webhook.bad_signature")
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
     if event["type"] == "customer.subscription.created":
         # Snapshot — the full subscription object is already in the event.
@@ -451,10 +459,9 @@ async def stripe_webhook(request: Request):
             uid = sub.metadata["uid"]
         except (KeyError, TypeError, AttributeError):
             uid = None
-        if uid:
-            item = sub.items.data[0]
-            price_id = item.price.id
-            plan_id = _stripe_price_to_plan(price_id)
+        item = sub.items.data[0]
+        plan_id = _stripe_price_to_plan(item.price.id) if uid else None
+        if uid and plan_id:
             upsert_subscription_from_stripe(
                 uid=uid,
                 plan_id=plan_id,
@@ -468,7 +475,7 @@ async def stripe_webhook(request: Request):
                 "stripe.webhook.subscription_created",
                 extra={"uid": uid, "plan_id": plan_id, "sub_id": sub.id},
             )
-        else:
+        elif not uid:
             logger.warning(
                 "stripe.webhook.missing_uid",
                 extra={"sub_id": sub.id, "hint": "subscription_data.metadata.uid not set at checkout"},
@@ -487,7 +494,7 @@ async def stripe_webhook(request: Request):
             period_end = datetime.datetime.fromtimestamp(item.current_period_end)
         except (AttributeError, TypeError, OSError):
             period_start = period_end = None
-        if uid:
+        if uid and plan_id:
             # Upsert so a race where updated arrives before created never loses data
             upsert_subscription_from_stripe(
                 uid=uid,
@@ -499,7 +506,8 @@ async def stripe_webhook(request: Request):
                 period_end=period_end,
             )
         else:
-            # uid not in metadata (old sessions before subscription_data.metadata was set)
+            # uid not in metadata (old sessions before subscription_data.metadata was set),
+            # or a price we don't know: update status/period only, keep the stored plan.
             with get_db() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -528,16 +536,21 @@ async def stripe_webhook(request: Request):
     return {"received": True}
 
 
-def _stripe_price_to_plan(price_id: str) -> str:
-    """Map Stripe price ID back to our plan_id via plan_configs."""
-    try:
-        with get_db() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT plan_id FROM plan_configs WHERE stripe_price_id = %s",
-                    (price_id,),
-                )
-                row = cur.fetchone()
-                return row["plan_id"] if row else "individual"
-    except Exception:
-        return "individual"
+def _stripe_price_to_plan(price_id: str) -> str | None:
+    """Map a Stripe price ID to our plan_id via plan_configs.
+
+    Returns None for a price we don't know, so the caller grants nothing rather
+    than guessing a plan. A database error propagates: the webhook answers 500
+    and Stripe retries it later.
+    """
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT plan_id FROM plan_configs WHERE stripe_price_id = %s",
+                (price_id,),
+            )
+            row = cur.fetchone()
+    if not row:
+        logger.error("stripe.unknown_price", extra={"price_id": price_id})
+        return None
+    return row["plan_id"]
