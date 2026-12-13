@@ -53,9 +53,26 @@ class TestResolveVerifiedPlan:
         sub = {"notes": {"uid": UID, "plan_id": "family"}}
         client = _client(_payment(status="authorized"), _order(), sub)
         kwargs = {"order_id": "order_1"} if flow == "order" else {"subscription_id": "sub_1"}
-        with patch.object(razorpay_service, "get_razorpay_client", return_value=client):
+        with patch.object(razorpay_service, "get_razorpay_client", return_value=client), \
+             patch.object(razorpay_service.time, "sleep"):
             with pytest.raises(PurchaseVerificationError) as e:
                 resolve_verified_plan(UID, "pay_1", **kwargs)
+        assert e.value.status == 402
+
+    def test_waits_for_auto_capture_after_authorized(self):
+        client = _client(_payment(), _order())
+        client.payment.fetch.side_effect = [_payment(status="authorized"), _payment(status="authorized"), _payment()]
+        with patch.object(razorpay_service, "get_razorpay_client", return_value=client), \
+             patch.object(razorpay_service.time, "sleep") as sleep:
+            assert resolve_verified_plan(UID, "pay_1", order_id="order_1") == "student"
+        assert sleep.call_count == 2
+
+    def test_gives_up_if_capture_never_lands(self):
+        client = _client(_payment(status="authorized"), _order())
+        with patch.object(razorpay_service, "get_razorpay_client", return_value=client), \
+             patch.object(razorpay_service.time, "sleep"):
+            with pytest.raises(PurchaseVerificationError) as e:
+                resolve_verified_plan(UID, "pay_1", order_id="order_1")
         assert e.value.status == 402
 
     def test_payment_for_another_order_is_refused(self):

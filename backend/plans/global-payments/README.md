@@ -3,7 +3,7 @@
 **Source:** `ECALT Global Payments Blueprint — Razorpay, End to End.pdf` (CTO blueprint v1.0, 12 Dec 2026, sections 1–20, scenarios S1–S24, epics E1–E12).
 **Compared against:** this repo on `feature/dev` as of 2026-12-13.
 **Stack constraint (decided 2026-12-13):** no AWS. Frontend on Vercel, API and background work on Railway, data in Supabase Postgres. Every AWS piece in the blueprint is mapped onto that stack (section 3).
-**Status:** plan reviewed 2026-12-13 (D1, D4, D5, D5b, D7 decided; D6 with a CA). Hotfix H in progress.
+**Status:** plan reviewed 2026-12-13 (D1, D4, D5, D5b, D7 decided; D6 with a CA). Hotfix H done on `feature/dev` (dbab9b9, 1548cb2), live on Railway dev, **not yet on prod**. P0 not started.
 
 ---
 
