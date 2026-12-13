@@ -401,11 +401,9 @@ def assert_account_active(uid: str) -> None:
                             """
                             SELECT u.account_status, u.paused,
                                    cs.verification_tier, cs.verification_status,
-                                   cs.verification_waived_at, fl.parent_uid
+                                   cs.verification_waived_at
                               FROM users u
                          LEFT JOIN child_settings cs ON cs.child_uid = u.uid
-                         LEFT JOIN family_links fl
-                                ON fl.child_uid = u.uid AND fl.status = 'active'
                              WHERE u.uid = %s
                             """,
                             (uid,),
@@ -416,9 +414,9 @@ def assert_account_active(uid: str) -> None:
                             status = "paused"
                         elif row and restricted_for_verification(
                                 row.get("verification_tier"), row.get("verification_status"),
-                                row.get("verification_waived_at"), row.get("parent_uid")):
+                                row.get("verification_waived_at")):
                             # G-01 restricted mode: the card step was skipped in
-                            # testing and the waiver has ended.
+                            # testing and verification is now switched on.
                             status = "verification_required"
                         else:
                             status = (row.get("account_status") if row else None) or "active"

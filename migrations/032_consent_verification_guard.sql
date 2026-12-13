@@ -1,4 +1,6 @@
--- EVE blueprint G-01: card-verification production guard and consent state.
+-- EVE blueprint G-01: consent state for profiles whose card step was skipped
+-- while CARD_VERIFICATION_REQUIRED=false (testing), so they are restricted until
+-- a parent verifies once verification is switched on at launch.
 -- Additive and idempotent. Safe to apply before the code deploys: the old
 -- backend reads none of the new columns, and the backfill below changes no
 -- account_status, so no child loses access until the new code runs.
@@ -6,7 +8,7 @@
 -- Rollback note: the new columns and index can be dropped
 --   ALTER TABLE public.child_settings DROP COLUMN IF EXISTS verified_method,
 --     DROP COLUMN IF EXISTS verifier, DROP COLUMN IF EXISTS verification_waived_at,
---     DROP COLUMN IF EXISTS restricted_at, DROP COLUMN IF EXISTS test_account;
+--     DROP COLUMN IF EXISTS restricted_at;
 -- The backfill in step 3 moves mis-tiered profiles from 'email_plus' to 'card';
 -- it records each moved uid in consent_events (action 'retiered'), so it can be
 -- reversed with (the action CHECK constraint is a superset of 019's; leave it)
@@ -15,14 +17,13 @@
 --                          AND details->>'migration' = '032');
 
 -- 1. Consent state per profile (blueprint 14.4): how and by whom it was verified,
---    whether the card step was waived (verification switched off), when the
---    profile entered restricted mode, and whether it belongs to a test account.
+--    whether the card step was waived (verification switched off) and when the
+--    profile entered restricted mode.
 ALTER TABLE public.child_settings
   ADD COLUMN IF NOT EXISTS verified_method text,
   ADD COLUMN IF NOT EXISTS verifier text,
   ADD COLUMN IF NOT EXISTS verification_waived_at timestamptz,
-  ADD COLUMN IF NOT EXISTS restricted_at timestamptz,
-  ADD COLUMN IF NOT EXISTS test_account boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS restricted_at timestamptz;
 
 CREATE INDEX IF NOT EXISTS child_settings_waived_unverified_idx
   ON public.child_settings (verification_waived_at)
@@ -60,7 +61,8 @@ ALTER TABLE public.consent_events
 --    India on the 'card' tier. A minor matching that rule but stored on
 --    'email_plus' only got there because verification was off; the email-plus
 --    follow-up may even have marked it 'verified'. Move it to 'card', unverified,
---    waived now. The application then restricts it until a parent verifies.
+--    waived now. Once verification is switched on, the application restricts
+--    it until a parent verifies. Nothing changes for anyone while it stays off.
 --    Age uses the same conservative rule as age_from_birth().
 WITH retier AS (
   SELECT cs.child_uid, u.jurisdiction

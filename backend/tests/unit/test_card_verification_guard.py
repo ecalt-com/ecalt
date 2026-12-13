@@ -1,12 +1,9 @@
-"""EVE blueprint G-01: card-verification production guard, consent state,
-restricted mode and expiry for profiles whose card step was waived.
-
-Acceptance test (blueprint 15.2): with production settings and verification
-off, the app refuses to start unless the test allowlist is set. A minor profile
-created while it is off is marked unverified and is blocked from AI features
-until verified.
+"""EVE blueprint G-01, as decided in ADR 0001: card verification stays off in
+production until launch (no startup guard). Profiles whose card step is skipped
+meanwhile keep the 'card' tier and are marked waived, so when verification is
+switched on they are blocked until a parent verifies, instead of counting as
+verified.
 """
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,15 +18,21 @@ CURRENT_YEAR = datetime.now().year
 
 
 @pytest.fixture
-def prod_settings(monkeypatch):
-    """Production settings with card verification switched off."""
+def testing_mode(monkeypatch):
+    """Production as it runs today: card verification switched off."""
     from app.core.config import settings
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
-    monkeypatch.setattr(settings, "CARD_VERIFICATION_REQUIRED", False)
-    monkeypatch.setattr(settings, "CARD_VERIFICATION_TEST_ACCOUNTS", "")
     monkeypatch.setattr(settings, "NOTIFICATION_SIGNING_SECRET", "test-secret")
     monkeypatch.setattr(settings, "SCHEDULER_ENABLED", False)
+    monkeypatch.setattr(settings, "CARD_VERIFICATION_REQUIRED", False)
     return settings
+
+
+@pytest.fixture
+def launched(testing_mode, monkeypatch):
+    """After launch: card verification switched on."""
+    monkeypatch.setattr(testing_mode, "CARD_VERIFICATION_REQUIRED", True)
+    return testing_mode
 
 
 def _mock_db(mock_get_db, fetchone_results=None, fetchall_results=None):
@@ -51,175 +54,93 @@ def _mock_db(mock_get_db, fetchone_results=None, fetchall_results=None):
     return mock_cur
 
 
-# ── Startup guard ─────────────────────────────────────────────────────────────
+# ── Production keeps running with verification off ────────────────────────────
 
-def test_guard_refuses_production_with_verification_off_and_no_allowlist(prod_settings):
-    from app.core.jurisdiction import check_card_verification_guard
-    with pytest.raises(RuntimeError, match="CARD_VERIFICATION_TEST_ACCOUNTS"):
-        check_card_verification_guard()
-
-
-def test_guard_allows_production_with_allowlist(prod_settings, monkeypatch):
-    from app.core.jurisdiction import check_card_verification_guard
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", "uid-a, uid-b")
-    check_card_verification_guard()
-
-
-def test_guard_allows_production_with_verification_on(prod_settings, monkeypatch):
-    from app.core.jurisdiction import check_card_verification_guard
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_REQUIRED", True)
-    check_card_verification_guard()
-
-
-def test_guard_ignores_non_production(prod_settings, monkeypatch):
-    from app.core.jurisdiction import check_card_verification_guard
-    monkeypatch.setattr(prod_settings, "ENVIRONMENT", "development")
-    check_card_verification_guard()
-
-
-def test_app_refuses_to_start_in_production_with_verification_off(prod_settings):
+def test_production_starts_with_verification_off(testing_mode):
     from app.main import app
-    with pytest.raises(RuntimeError, match="CARD_VERIFICATION_REQUIRED"):
-        with TestClient(app):
-            pass
-
-
-def test_app_starts_in_production_with_allowlist(prod_settings, monkeypatch):
-    from app.main import app
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", TEST_UID)
     with TestClient(app) as c:
         assert c.get("/api/v1/health").status_code in (200, 503)
 
 
-# ── Who the waiver covers ─────────────────────────────────────────────────────
-
-def test_waiver_off_when_verification_required(prod_settings, monkeypatch):
-    from app.core.jurisdiction import card_verification_waived
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_REQUIRED", True)
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", TEST_UID)
-    assert not card_verification_waived(TEST_UID)
-
-
-def test_waiver_covers_only_allowlisted_parents_in_production(prod_settings, monkeypatch):
-    from app.core.jurisdiction import (
-        card_verification_waived, is_card_verification_test_account,
-    )
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", f" {TEST_UID} ,other")
-    assert card_verification_waived(TEST_UID)
-    assert is_card_verification_test_account(TEST_UID)
-    assert not card_verification_waived("real-parent")
-    assert not card_verification_waived(None)  # anonymous email link
-    assert not is_card_verification_test_account("real-parent")
+def test_tier_is_policy_and_waiver_follows_the_flag(testing_mode, monkeypatch):
+    from app.core.jurisdiction import card_verification_waived, required_verification_tier
+    assert required_verification_tier("IN", 15) == "card"
+    assert card_verification_waived()
+    monkeypatch.setattr(testing_mode, "CARD_VERIFICATION_REQUIRED", True)
+    assert not card_verification_waived()
 
 
-def test_waiver_covers_everyone_outside_production(prod_settings, monkeypatch):
-    from app.core.jurisdiction import (
-        card_verification_waived, is_card_verification_test_account,
-    )
-    monkeypatch.setattr(prod_settings, "ENVIRONMENT", "development")
-    assert card_verification_waived("anyone")
-    assert card_verification_waived(None)
-    assert not is_card_verification_test_account("anyone")  # tagging is production-only
-
-
-@pytest.mark.parametrize("tier,status,waived_at,parent,expected", [
-    ("card", "unverified", "2026-12-01", "real-parent", True),
-    ("card", "pending", "2026-12-01", "real-parent", True),
-    ("card", "verified", "2026-12-01", "real-parent", False),   # verified ends it
-    ("card", "unverified", None, "real-parent", False),         # never waived
-    ("email_plus", "unverified", "2026-12-01", "real-parent", False),
-    ("card", "unverified", "2026-12-01", TEST_UID, False),      # waiver still applies
+@pytest.mark.parametrize("required,tier,status,waived_at,expected", [
+    (True, "card", "unverified", "2026-12-01", True),
+    (True, "card", "pending", "2026-12-01", True),
+    (True, "card", "verified", "2026-12-01", False),   # verified ends it
+    (True, "card", "unverified", None, False),         # never skipped: normal card flow
+    (True, "email_plus", "unverified", "2026-12-01", False),
+    (False, "card", "unverified", "2026-12-01", False),  # still testing: usable
 ])
-def test_restricted_for_verification(prod_settings, monkeypatch,
-                                     tier, status, waived_at, parent, expected):
+def test_restricted_for_verification(testing_mode, monkeypatch,
+                                     required, tier, status, waived_at, expected):
     from app.core.jurisdiction import restricted_for_verification
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", TEST_UID)
-    assert restricted_for_verification(tier, status, waived_at, parent) is expected
+    monkeypatch.setattr(testing_mode, "CARD_VERIFICATION_REQUIRED", required)
+    assert restricted_for_verification(tier, status, waived_at) is expected
 
 
-# ── Request path: restricted profiles are blocked ─────────────────────────────
+# ── Request path ──────────────────────────────────────────────────────────────
 
 def _status_row(**overrides):
     row = {
         "account_status": "active", "paused": False,
         "verification_tier": "card", "verification_status": "unverified",
         "verification_waived_at": datetime(2026, 12, 1, tzinfo=timezone.utc),
-        "parent_uid": "real-parent",
     }
     row.update(overrides)
     return row
 
 
-def test_waived_unverified_profile_blocked_once_waiver_ends(prod_settings, monkeypatch):
+def _check(uid, row):
     from app.core import auth
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_REQUIRED", True)
-    auth._status_cache.pop(CHILD_UID, None)
-    with patch("app.core.database.get_db") as mock_get_db:
-        _mock_db(mock_get_db, _status_row())
-        with pytest.raises(HTTPException) as exc:
-            auth.assert_account_active(CHILD_UID)
-    auth._status_cache.pop(CHILD_UID, None)
+    auth._status_cache.pop(uid, None)
+    try:
+        with patch("app.core.database.get_db") as mock_get_db:
+            _mock_db(mock_get_db, row)
+            auth.assert_account_active(uid)
+    finally:
+        auth._status_cache.pop(uid, None)
+
+
+def test_waived_profile_usable_while_testing(testing_mode):
+    _check(CHILD_UID, _status_row())
+
+
+def test_waived_profile_blocked_after_launch(launched):
+    with pytest.raises(HTTPException) as exc:
+        _check(CHILD_UID, _status_row())
     assert exc.value.status_code == 403
     assert exc.value.detail["error"] == "consent_pending"
     assert exc.value.detail["reason"] == "verification_required"
 
 
-def test_waived_profile_of_test_account_still_usable(prod_settings, monkeypatch):
-    from app.core import auth
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", TEST_UID)
-    auth._status_cache.pop(CHILD_UID, None)
-    with patch("app.core.database.get_db") as mock_get_db:
-        _mock_db(mock_get_db, _status_row(parent_uid=TEST_UID))
-        auth.assert_account_active(CHILD_UID)
-    auth._status_cache.pop(CHILD_UID, None)
+def test_verified_profile_not_blocked_after_launch(launched):
+    _check(CHILD_UID, _status_row(verification_status="verified"))
 
 
-def test_verified_profile_not_blocked(prod_settings, monkeypatch):
-    from app.core import auth
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_REQUIRED", True)
-    auth._status_cache.pop(CHILD_UID, None)
-    with patch("app.core.database.get_db") as mock_get_db:
-        _mock_db(mock_get_db, _status_row(verification_status="verified"))
-        auth.assert_account_active(CHILD_UID)
-    auth._status_cache.pop(CHILD_UID, None)
+def test_ordinary_account_unaffected(launched):
+    _check("adult-uid", {"account_status": "active", "paused": False,
+                         "verification_tier": None, "verification_status": None,
+                         "verification_waived_at": None})
 
 
-def test_ordinary_account_unaffected(prod_settings, monkeypatch):
-    from app.core import auth
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_REQUIRED", True)
-    auth._status_cache.pop("adult-uid", None)
-    with patch("app.core.database.get_db") as mock_get_db:
-        _mock_db(mock_get_db, {"account_status": "active", "paused": False,
-                               "verification_tier": None, "verification_status": None,
-                               "verification_waived_at": None, "parent_uid": None})
-        auth.assert_account_active("adult-uid")
-    auth._status_cache.pop("adult-uid", None)
-
-
-# ── Profile creation while verification is off ────────────────────────────────
-
-@contextmanager
-def _family_client():
-    """Start the app only after a test has set its settings (the startup guard reads them)."""
-    from app.main import app
-    from app.core.auth import (
-        get_active_account_holder, get_active_user, get_optional_user,
-        get_parent_session, get_required_user, get_signed_in_uid,
-    )
-    for dep in (get_required_user, get_optional_user, get_active_user,
-                get_signed_in_uid, get_parent_session, get_active_account_holder):
-        app.dependency_overrides[dep] = lambda: TEST_UID
-    try:
-        with TestClient(app, raise_server_exceptions=False) as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-
+# ── Profile creation ──────────────────────────────────────────────────────────
 
 @pytest.fixture
 def family_client():
-    with _family_client() as c:
+    from app.main import app
+    from app.core.auth import get_parent_session, get_signed_in_uid
+    app.dependency_overrides[get_parent_session] = lambda: TEST_UID
+    app.dependency_overrides[get_signed_in_uid] = lambda: TEST_UID
+    with TestClient(app, raise_server_exceptions=False) as c:
         yield c
+    app.dependency_overrides.clear()
 
 
 def _parent_row():
@@ -227,8 +148,9 @@ def _parent_row():
             "age_group_flag": "adult", "account_status": "active", "jurisdiction": "US"}
 
 
-def _create_under_13(family_client, mock_get_db):
+def _create_under_13(client):
     with (
+        patch("app.api.v1.endpoints.family.get_db") as mock_get_db,
         patch("app.api.v1.endpoints.family.settings.ENABLE_MANAGED_CHILDREN", True),
         patch("app.services.profile_service.has_pin", return_value=True),
         patch("app.services.profile_service.new_profile_uid", return_value=CHILD_UID),
@@ -236,69 +158,37 @@ def _create_under_13(family_client, mock_get_db):
         patch("app.api.v1.endpoints.family.schedule_email_plus_followup") as followup,
     ):
         mock_cur = _mock_db(mock_get_db, [_parent_row(), {"n": 0}, None])
-        resp = family_client.post("/api/v1/family/children", json={
+        resp = client.post("/api/v1/family/children", json={
             "display_name": "Kid", "birth_year": CURRENT_YEAR - 9, "birth_month": 1,
         })
-    return resp, mock_cur, followup
-
-
-def _child_settings_args(mock_cur):
     call = next(c for c in mock_cur.execute.call_args_list
                 if "INSERT INTO child_settings" in str(c[0][0]))
-    return call[0][1]
+    return resp, call[0][1], followup
 
 
-def test_profile_created_while_waived_keeps_card_tier_and_is_marked(monkeypatch):
-    """Outside production with verification off: usable for testing, but stored
-    as card tier, unverified and waived, with no email-plus shortcut."""
-    from app.core.config import settings
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
-    monkeypatch.setattr(settings, "CARD_VERIFICATION_REQUIRED", False)
-    from app.main import app
-    from app.core.auth import get_parent_session
-    app.dependency_overrides[get_parent_session] = lambda: TEST_UID
-    try:
-        with TestClient(app, raise_server_exceptions=False) as c, \
-                patch("app.api.v1.endpoints.family.get_db") as mock_get_db:
-            resp, mock_cur, followup = _create_under_13(c, mock_get_db)
-    finally:
-        app.dependency_overrides.clear()
-
+def test_profile_created_while_testing_keeps_card_tier_and_is_marked(testing_mode, family_client):
+    resp, settings_args, followup = _create_under_13(family_client)
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    assert body["verification_tier"] == "card"
-    assert body["verification_required"] is True
+    assert body["account_status"] == "active"          # testing goes on as today
+    assert body["verification_required"] is False      # nobody is asked to verify yet
     assert body["verification_waived"] is True
-    assert body["account_status"] == "active"
-    # (child_uid, chat_enabled, tier, waived, test_account)
-    assert _child_settings_args(mock_cur) == (CHILD_UID, False, "card", True, False)
+    assert body["verification_tier"] == "card"
+    assert settings_args == (CHILD_UID, False, "card", True)  # (uid, chat, tier, waived)
     # The bug this closes: the email-plus follow-up used to mark these 'verified'.
     followup.assert_not_called()
 
 
-def test_production_test_account_profile_is_tagged(prod_settings, monkeypatch):
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", TEST_UID)
-    with _family_client() as c, patch("app.api.v1.endpoints.family.get_db") as mock_get_db:
-        resp, mock_cur, _ = _create_under_13(c, mock_get_db)
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["account_status"] == "active"
-    assert _child_settings_args(mock_cur) == (CHILD_UID, False, "card", True, True)
-
-
-def test_production_real_parent_gets_no_waiver(prod_settings, monkeypatch):
-    """Verification off in production, parent not on the allowlist: the card
-    step is required exactly as if verification were on."""
-    monkeypatch.setattr(prod_settings, "CARD_VERIFICATION_TEST_ACCOUNTS", "someone-else")
-    with _family_client() as c, patch("app.api.v1.endpoints.family.get_db") as mock_get_db:
-        resp, mock_cur, _ = _create_under_13(c, mock_get_db)
+def test_profile_created_after_launch_needs_card(launched, family_client):
+    resp, settings_args, _ = _create_under_13(family_client)
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["account_status"] == "parental_consent_pending"
-    assert body["verification_waived"] is False
-    assert _child_settings_args(mock_cur) == (CHILD_UID, False, "card", False, False)
+    assert body["verification_required"] is True
+    assert settings_args == (CHILD_UID, False, "card", False)
 
 
-def test_card_confirmation_records_method_and_verifier(family_client):
+def test_card_confirmation_records_method_and_verifier(launched, family_client):
     session = MagicMock(client_reference_id=TEST_UID, status="complete",
                         metadata={"purpose": "consent_verification", "child_uid": CHILD_UID})
     with (
@@ -318,15 +208,31 @@ def test_card_confirmation_records_method_and_verifier(family_client):
     assert call[0][1] == ("card", TEST_UID, CHILD_UID)
 
 
-# ── Nightly lifecycle: restrict, expire, purge ────────────────────────────────
+def test_profile_picker_hides_skipped_verification_while_testing(testing_mode, family_client):
+    rows = [{"uid": CHILD_UID, "display_name": "Kid", "avatar": "fox", "age_group": "child",
+             "account_status": "active", "paused": False, "onboarding_done": True,
+             "chat_enabled": False, "stored_features": None,
+             "verification_required": True, "verification_waived": True}]
+    with (
+        patch("app.api.v1.endpoints.family.get_db") as mock_get_db,
+        patch("app.services.profile_service.has_pin", return_value=True),
+    ):
+        _mock_db(mock_get_db, {"uid": TEST_UID, "display_name": "Parent", "photo_url": None,
+                               "avatar": None, "profile_type": "account"}, rows)
+        resp = family_client.get("/api/v1/family/profiles")
+    assert resp.status_code == 200, resp.text
+    profile = next(p for p in resp.json()["profiles"] if p["uid"] == CHILD_UID)
+    assert profile["verification_required"] is False
+    assert "verification_waived" not in profile
+
+
+# ── Nightly lifecycle ─────────────────────────────────────────────────────────
 
 def _waived_row(**overrides):
-    now = datetime.now(timezone.utc)
     row = {
         "uid": CHILD_UID, "verification_tier": "card", "verification_status": "unverified",
-        "verification_waived_at": now - timedelta(days=40), "restricted_at": None,
-        "test_account": False, "jurisdiction": "IN", "created_at": now - timedelta(days=40),
-        "parent_uid": "real-parent",
+        "verification_waived_at": datetime.now(timezone.utc) - timedelta(days=40),
+        "restricted_at": None, "jurisdiction": "IN", "parent_uid": "parent-1",
     }
     row.update(overrides)
     return row
@@ -347,7 +253,15 @@ async def _run_job(rows, **settings_overrides):
     return mock_cur, delete, purge, invalidate
 
 
-async def test_job_starts_restriction_clock_once():
+async def test_job_does_nothing_while_testing():
+    mock_cur, delete, _, invalidate = await _run_job(
+        [_waived_row()], CARD_VERIFICATION_REQUIRED=False)
+    mock_cur.execute.assert_not_called()
+    delete.assert_not_called()
+    invalidate.assert_not_called()
+
+
+async def test_job_starts_restriction_clock_once_after_launch():
     mock_cur, delete, _, invalidate = await _run_job(
         [_waived_row()], CARD_VERIFICATION_REQUIRED=True)
     executed = [str(c[0][0]) for c in mock_cur.execute.call_args_list]
@@ -383,33 +297,4 @@ async def test_job_does_not_delete_before_expiry():
     _, delete, _, _ = await _run_job(
         [_waived_row(restricted_at=recent)],
         CARD_VERIFICATION_REQUIRED=True, RESTRICTED_PROFILE_EXPIRY_ENABLED=True)
-    delete.assert_not_called()
-
-
-async def test_job_leaves_profiles_the_waiver_still_covers():
-    mock_cur, delete, _, invalidate = await _run_job(
-        [_waived_row(parent_uid=TEST_UID, created_at=datetime.now(timezone.utc))],
-        ENVIRONMENT="production", CARD_VERIFICATION_REQUIRED=False,
-        CARD_VERIFICATION_TEST_ACCOUNTS=TEST_UID)
-    executed = [str(c[0][0]) for c in mock_cur.execute.call_args_list]
-    assert not any("restricted_at = now()" in q for q in executed)
-    delete.assert_not_called()
-    invalidate.assert_not_called()
-
-
-async def test_job_purges_old_test_account_profiles():
-    _, delete, _, _ = await _run_job(
-        [_waived_row(test_account=True, parent_uid=TEST_UID)],
-        ENVIRONMENT="production", CARD_VERIFICATION_REQUIRED=False,
-        CARD_VERIFICATION_TEST_ACCOUNTS=TEST_UID, TEST_PROFILE_PURGE_DAYS=30)
-    delete.assert_called_once()
-    assert delete.call_args.kwargs["consent_event"]["details"]["trigger"] == "test_account_purge"
-
-
-async def test_job_keeps_recent_test_account_profiles():
-    _, delete, _, _ = await _run_job(
-        [_waived_row(test_account=True, parent_uid=TEST_UID,
-                     created_at=datetime.now(timezone.utc) - timedelta(days=2))],
-        ENVIRONMENT="production", CARD_VERIFICATION_REQUIRED=False,
-        CARD_VERIFICATION_TEST_ACCOUNTS=TEST_UID, TEST_PROFILE_PURGE_DAYS=30)
     delete.assert_not_called()

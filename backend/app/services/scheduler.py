@@ -1139,20 +1139,23 @@ async def _lifecycle_pending_expiry() -> None:
 async def _lifecycle_unverified_waived() -> None:
     """EVE blueprint G-01: profiles whose card step was waived in testing mode.
 
-    - Waiver ended (verification back on, or the parent is not a listed test
-      account): start the restricted-mode clock once and audit it. The request
-      path already blocks these profiles (auth.assert_account_active).
+    - Card verification switched on: start the restricted-mode clock once and
+      audit it. The request path already blocks these profiles
+      (auth.assert_account_active).
     - Restricted for RESTRICTED_PROFILE_EXPIRY_DAYS: delete, only when
       RESTRICTED_PROFILE_EXPIRY_ENABLED; otherwise log what would be deleted.
-    - Test-account profiles older than TEST_PROFILE_PURGE_DAYS: delete.
+    - While verification is off (testing mode) the job does nothing.
     """
     from app.core.auth import invalidate_status_cache
     from app.core.config import settings
     from app.core.database import get_db
-    from app.core.jurisdiction import restricted_for_verification
+    from app.core.jurisdiction import card_verification_waived, restricted_for_verification
     from app.services.account_service import delete_user_account
     from app.services.consent_service import record_consent_event
     from app.services.firebase_admin import purge_login
+
+    if card_verification_waived():
+        return  # testing mode: nothing is restricted yet
 
     try:
         with get_db() as conn:
@@ -1160,8 +1163,8 @@ async def _lifecycle_unverified_waived() -> None:
                 cur.execute(
                     """
                     SELECT cs.child_uid AS uid, cs.verification_tier, cs.verification_status,
-                           cs.verification_waived_at, cs.restricted_at, cs.test_account,
-                           u.jurisdiction, u.created_at, fl.parent_uid
+                           cs.verification_waived_at, cs.restricted_at,
+                           u.jurisdiction, fl.parent_uid
                       FROM child_settings cs
                       JOIN users u ON u.uid = cs.child_uid
                  LEFT JOIN family_links fl
@@ -1177,25 +1180,13 @@ async def _lifecycle_unverified_waived() -> None:
 
     now = datetime.now(timezone.utc)
     expiry = timedelta(days=settings.RESTRICTED_PROFILE_EXPIRY_DAYS)
-    purge_days = settings.TEST_PROFILE_PURGE_DAYS
     for r in rows:
         uid = r["uid"]
         try:
-            if (r.get("test_account") and purge_days > 0 and r.get("created_at")
-                    and r["created_at"] <= now - timedelta(days=purge_days)):
-                delete_user_account(uid, consent_event={
-                    "action": "expired", "parent_uid": r.get("parent_uid"),
-                    "method": "lifecycle", "jurisdiction": r.get("jurisdiction"),
-                    "details": {"trigger": "test_account_purge"},
-                })
-                await purge_login(uid)
-                logger.info("lifecycle.unverified_waived: purged test profile uid=%s", uid)
-                continue
-
             if not restricted_for_verification(
                     r.get("verification_tier"), r.get("verification_status"),
-                    r.get("verification_waived_at"), r.get("parent_uid")):
-                continue  # waiver still applies (testing mode for this parent)
+                    r.get("verification_waived_at")):
+                continue
 
             restricted_at = r.get("restricted_at")
             if restricted_at is None:

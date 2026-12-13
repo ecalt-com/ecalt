@@ -153,8 +153,8 @@ def test_create_child_under_13_allowed_with_flag_and_chat_off(client):
         c for c in mock_cur.execute.call_args_list
         if "INSERT INTO child_settings" in str(c[0][0])
     ]
-    # chat off + card verification tier for under-13s, not waived, not a test account
-    assert settings_calls and settings_calls[0][0][1] == (CHILD_UID, False, "card", False, False)
+    # chat off + card verification tier for under-13s, not waived
+    assert settings_calls and settings_calls[0][0][1] == (CHILD_UID, False, "card", False)
 
 
 def _paid_sub(**overrides):

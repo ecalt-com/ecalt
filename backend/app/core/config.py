@@ -22,21 +22,15 @@ class Settings(BaseSettings):
     ENABLE_MANAGED_CHILDREN: bool = False
     MAX_CHILDREN_PER_PARENT: int = 5
     # Stripe card verification of the parent (under-13s everywhere, minors in India).
-    # Set false (Railway env) ONLY while testing: the Stripe step is skipped
-    # (core/jurisdiction.card_verification_waived). Waived profiles keep the card
-    # tier and are restricted once the waiver ends. In production the waiver
-    # covers only CARD_VERIFICATION_TEST_ACCOUNTS, and the app refuses to start
-    # with this false and that list empty (EVE blueprint G-01).
+    # Set false (Railway env) ONLY while testing: the Stripe step is skipped for
+    # everyone. Profiles created meanwhile keep the card tier and are marked
+    # waived; when this is switched back on (at launch) they are restricted until
+    # a parent verifies (EVE G-01, plans/eve-visual-engine/adr/0001).
     CARD_VERIFICATION_REQUIRED: bool = True
-    # Comma-separated parent account uids that may skip card verification in production.
-    CARD_VERIFICATION_TEST_ACCOUNTS: str = ""
-    # Unverified waived profiles are restricted once the waiver ends. After this
-    # many days restricted they are deleted, but only with
-    # RESTRICTED_PROFILE_EXPIRY_ENABLED=true; until then the nightly job logs them.
+    # Restricted waived profiles are deleted after this many days restricted, only
+    # when RESTRICTED_PROFILE_EXPIRY_ENABLED is true; until then the nightly job logs them.
     RESTRICTED_PROFILE_EXPIRY_DAYS: int = 14
     RESTRICTED_PROFILE_EXPIRY_ENABLED: bool = False
-    # Profiles created by production test accounts are deleted after this many days (0 = never).
-    TEST_PROFILE_PURGE_DAYS: int = 30
     # Supabase Storage — hero images bucket. Service-role key is required for
     # uploads (bypasses RLS); leave empty to disable image generation entirely.
     SUPABASE_URL: str = ""

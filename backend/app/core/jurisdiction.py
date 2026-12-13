@@ -94,58 +94,20 @@ def required_verification_tier(country: Optional[str], age: int) -> str:
 
 # ── Card-verification testing mode (EVE blueprint G-01, section 14.4) ──────────
 #
-# CARD_VERIFICATION_REQUIRED=false skips the card step so the team can test
-# without Stripe. Outside production it applies to everyone. In production it
-# applies only to the parent accounts listed in CARD_VERIFICATION_TEST_ACCOUNTS,
-# and the app refuses to start without that list, so real families can never
-# reach AI features through an unverified profile.
+# CARD_VERIFICATION_REQUIRED=false skips the card step everywhere so the team
+# can test without Stripe; it is switched on at launch (decision D7). A profile
+# whose card step was skipped keeps the 'card' tier and is marked waived, so the
+# moment verification is switched on it is restricted until a parent verifies.
 
-def card_verification_test_accounts() -> frozenset[str]:
-    """Parent account uids allowed to skip card verification in production."""
+def card_verification_waived() -> bool:
+    """True while card verification is switched off (testing mode)."""
     from app.core.config import settings
-    raw = settings.CARD_VERIFICATION_TEST_ACCOUNTS or ""
-    return frozenset(u.strip() for u in raw.split(",") if u.strip())
+    return not settings.CARD_VERIFICATION_REQUIRED
 
 
-def is_production() -> bool:
-    from app.core.config import settings
-    return (settings.ENVIRONMENT or "").strip().lower() == "production"
-
-
-def card_verification_waived(parent_uid: Optional[str]) -> bool:
-    """True when the card step is skipped for this parent right now."""
-    from app.core.config import settings
-    if settings.CARD_VERIFICATION_REQUIRED:
-        return False
-    if not is_production():
-        return True
-    return bool(parent_uid) and parent_uid in card_verification_test_accounts()
-
-
-def is_card_verification_test_account(parent_uid: Optional[str]) -> bool:
-    """A production test account: its waived profiles are tagged and purged."""
-    return (is_production() and bool(parent_uid)
-            and parent_uid in card_verification_test_accounts())
-
-
-def check_card_verification_guard() -> None:
-    """Startup guard: production must not run with card verification off for
-    everyone. Raises RuntimeError, which stops the app from starting."""
-    from app.core.config import settings
-    if (is_production() and not settings.CARD_VERIFICATION_REQUIRED
-            and not card_verification_test_accounts()):
-        raise RuntimeError(
-            "CARD_VERIFICATION_REQUIRED is false in production without "
-            "CARD_VERIFICATION_TEST_ACCOUNTS. Set CARD_VERIFICATION_REQUIRED=true, "
-            "or list the test parent account uids that may skip card verification."
-        )
-
-
-def restricted_for_verification(tier: Optional[str], status: Optional[str],
-                                waived_at, parent_uid: Optional[str]) -> bool:
-    """A profile whose card step was waived and never done is restricted as soon
-    as the waiver no longer applies to its parent (verification switched back on,
-    or the parent is not a listed test account)."""
+def restricted_for_verification(tier: Optional[str], status: Optional[str], waived_at) -> bool:
+    """A profile whose card step was skipped and never done is restricted once
+    card verification is switched on."""
     return (tier == "card" and waived_at is not None
             and status != "verified"
-            and not card_verification_waived(parent_uid))
+            and not card_verification_waived())

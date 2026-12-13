@@ -37,7 +37,6 @@ from app.core.jurisdiction import (
     CONSENT_POLICY_VERSION,
     age_from_birth,
     card_verification_waived,
-    is_card_verification_test_account,
     is_hard_blocked,
     required_verification_tier,
 )
@@ -203,8 +202,7 @@ async def create_child(body: CreateChildRequest, request: Request,
     # A paid subscription verifies on the spot (see _paid_subscription).
     # Testing mode (G-01): the card step may be waived for this parent. The
     # profile keeps the 'card' tier and is restricted once the waiver ends.
-    waived = tier == "card" and card_verification_waived(uid)
-    test_account = waived and is_card_verification_test_account(uid)
+    waived = tier == "card" and card_verification_waived()
     account_status = ("active" if tier == "email_plus" or waived
                       else "parental_consent_pending")
     verified = False
@@ -228,9 +226,9 @@ async def create_child(body: CreateChildRequest, request: Request,
             )
             cur.execute(
                 "INSERT INTO child_settings (child_uid, managed, chat_enabled, verification_tier, "
-                "verification_waived_at, test_account) "
-                "VALUES (%s, true, %s, %s, CASE WHEN %s THEN now() END, %s)",
-                (child_uid, chat_enabled, tier, waived, test_account),
+                "verification_waived_at) "
+                "VALUES (%s, true, %s, %s, CASE WHEN %s THEN now() END)",
+                (child_uid, chat_enabled, tier, waived),
             )
             cur.execute("UPDATE users SET role = 'parent' WHERE uid = %s", (uid,))
             record_consent_event(
@@ -265,7 +263,8 @@ async def create_child(body: CreateChildRequest, request: Request,
         "managed": True,
         "profile_type": "profile",
         "verification_tier": tier,
-        "verification_required": tier != "email_plus" and not verified,
+        # While testing mode skips the card step, nothing asks the parent for it.
+        "verification_required": tier != "email_plus" and not verified and not waived,
         "verification_waived": waived and not verified,
         "verification_method": "paid_subscription" if verified else None,
         "account_status": account_status,
@@ -297,7 +296,8 @@ def list_profiles(uid: Optional[str] = Depends(get_signed_in_uid)):
                        cs.features AS stored_features,
                        (cs.verification_tier = 'card'
                         AND COALESCE(cs.verification_status, 'unverified') <> 'verified')
-                           AS verification_required
+                           AS verification_required,
+                       cs.verification_waived_at IS NOT NULL AS verification_waived
                   FROM family_links fl
                   JOIN users u ON u.uid = fl.child_uid
              LEFT JOIN child_settings cs ON cs.child_uid = fl.child_uid
@@ -309,7 +309,11 @@ def list_profiles(uid: Optional[str] = Depends(get_signed_in_uid)):
             )
             profiles = [dict(r) for r in cur.fetchall()]
     from app.services.child_features import effective_features
+    testing_mode = card_verification_waived()
     for p in profiles:
+        # A skipped card step isn't asked for until verification is switched on.
+        if p.pop("verification_waived", False) and testing_mode:
+            p["verification_required"] = False
         p["features"] = effective_features(p.get("age_group"), p.pop("stored_features", None),
                                            p.get("chat_enabled"))
     if not account:
@@ -536,8 +540,7 @@ async def _decide_link_request(token: str, approved: bool, request: Request, uid
             child_age = age_from_birth(row["birth_year"], row.get("birth_month"))
             tier = required_verification_tier(jurisdiction, child_age)
         # Testing mode (G-01): card step waived for this parent; restricted later.
-        waived = tier == "card" and card_verification_waived(uid)
-        test_account = waived and is_card_verification_test_account(uid)
+        waived = tier == "card" and card_verification_waived()
         activate = tier == "email_plus" or waived
 
         with get_db() as conn:
@@ -565,12 +568,11 @@ async def _decide_link_request(token: str, approved: bool, request: Request, uid
                 )
                 cur.execute(
                     "INSERT INTO child_settings (child_uid, managed, verification_tier, "
-                    "verification_waived_at, test_account) "
-                    "VALUES (%s, false, %s, CASE WHEN %s THEN now() END, %s) "
+                    "verification_waived_at) "
+                    "VALUES (%s, false, %s, CASE WHEN %s THEN now() END) "
                     "ON CONFLICT (child_uid) DO UPDATE SET verification_tier = EXCLUDED.verification_tier, "
-                    "verification_waived_at = EXCLUDED.verification_waived_at, "
-                    "test_account = EXCLUDED.test_account",
-                    (child_uid, tier, waived, test_account),
+                    "verification_waived_at = EXCLUDED.verification_waived_at",
+                    (child_uid, tier, waived),
                 )
                 cur.execute("UPDATE users SET role = 'parent' WHERE uid = %s", (uid,))
                 record_consent_event(
@@ -696,15 +698,14 @@ def claim_children(uid: str = Depends(get_active_account_holder)):
                     )
                 # These accounts were activated through the anonymous email link,
                 # which never does the card step. A card-tier child is therefore
-                # marked waived: restricted unless the waiver covers this parent.
+                # marked waived: restricted once card verification is switched on.
                 waived = tier == "card"
                 cur.execute(
                     "INSERT INTO child_settings (child_uid, managed, verification_tier, "
-                    "verification_waived_at, test_account) "
-                    "VALUES (%s, false, %s, CASE WHEN %s THEN now() END, %s) "
+                    "verification_waived_at) "
+                    "VALUES (%s, false, %s, CASE WHEN %s THEN now() END) "
                     "ON CONFLICT (child_uid) DO NOTHING",
-                    (child_uid, tier, waived,
-                     waived and is_card_verification_test_account(uid)),
+                    (child_uid, tier, waived),
                 )
                 record_consent_event(
                     child_uid, "linked",
