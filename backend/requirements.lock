@@ -1,4 +1,4 @@
-# Pinned runtime dependencies = what the dev container ran on 2026-11-22. Regenerate with:
+# Pinned runtime dependencies. Updated 2026-12-13 for the Dependabot batch (anthropic, httpx). Regenerate with:
 #   uv pip compile requirements.txt --python-version 3.11 --python-platform linux --no-annotate -o requirements.lock
 
 aiohappyeyeballs==2.7.1
@@ -8,7 +8,7 @@ aiosignal==1.4.0
 aiosmtplib==5.1.3
 annotated-doc==0.0.7
 annotated-types==0.8.0
-anthropic==2.12.0
+anthropic==2.20.0
 anyio==4.16.0
 apscheduler==3.11.3
 attrs==26.1.0
@@ -25,7 +25,7 @@ h11==0.16.0
 httpcore==1.0.9
 httpcore2==2.16.2
 httptools==0.9.0
-httpx==0.28.1
+httpx==0.29.0
 httpx2==2.16.2
 idna==3.20
 jiter==0.19.0

@@ -14,7 +14,20 @@ if (import.meta.env.VITE_SENTRY_DSN) {
     environment: import.meta.env.MODE,
     // No personal data in error reports (compliance memo G4): no IPs/cookies,
     // URLs without query/fragment, no user on student sessions.
-    sendDefaultPii: false,
+    // Sentry 11 replaced sendDefaultPii with dataCollection, whose defaults
+    // collect everything, so every category is switched off explicitly.
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      graphQL: { document: false, variables: false },
+      genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+    },
     beforeSend: event => scrubSentryEvent(event),
     beforeSendTransaction: event => scrubSentryEvent(event),
   })
