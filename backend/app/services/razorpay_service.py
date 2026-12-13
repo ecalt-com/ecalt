@@ -125,6 +125,10 @@ def verify_webhook_signature(payload: bytes, signature: str) -> bool:
     return hmac.compare_digest(expected, signature)
 
 
+_CAPTURE_WAIT_SECONDS = 8.0
+_CAPTURE_POLL_SECONDS = 1.0
+
+
 class PurchaseVerificationError(Exception):
     """A Razorpay purchase could not be confirmed. `status` is the HTTP status to return."""
 
@@ -162,6 +166,18 @@ def resolve_verified_plan(
     except Exception as e:
         logger.error("razorpay.verify.fetch_failed payment_id=%s error=%s", payment_id, type(e).__name__)
         raise PurchaseVerificationError(503, "Could not verify payment status with Razorpay") from e
+
+    # Auto-capture usually lands 2-3 s after the payment is created, and the
+    # Checkout success handler can fire inside that gap. Re-check briefly
+    # before telling a parent who has paid that it failed.
+    waited = 0.0
+    while payment.get("status") == "authorized" and waited < _CAPTURE_WAIT_SECONDS:
+        time.sleep(_CAPTURE_POLL_SECONDS)
+        waited += _CAPTURE_POLL_SECONDS
+        try:
+            payment = client.payment.fetch(payment_id)
+        except Exception:
+            break
 
     if payment.get("status") != "captured":
         raise PurchaseVerificationError(402, "Payment not yet captured")
