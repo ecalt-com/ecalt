@@ -427,3 +427,28 @@ def test_gone_old_value_is_a_change_only_for_its_own_source():
     rows = [{"fact_key": "hh", "value": "8,848 m", "source_id": "other-source"}]
     result, _ = _apply_with(rows, facts, "Everest is 8,849 m high")
     assert result.changed == []
+
+
+def test_fact_cache_loads_on_a_machine_booted_moments_ago(monkeypatch):
+    """time.monotonic() counts from boot: a fresh CI runner must still load the facts."""
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+
+    from app.services import eve_freshness_service as fresh
+
+    cur = MagicMock()
+    cur.fetchall.return_value = [{"topic_key": "t", "fact_key": "k", "value": "1", "terms": ["x"]}]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+
+    @contextmanager
+    def fake_db():
+        yield conn
+
+    monkeypatch.setattr(fresh, "get_db", fake_db)
+    monkeypatch.setattr(fresh.time, "monotonic", lambda: 10.0)
+    fresh.clear_cache()
+    try:
+        assert [f["fact_key"] for f in fresh._all_facts()] == ["k"]
+    finally:
+        fresh.clear_cache()

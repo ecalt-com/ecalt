@@ -414,19 +414,20 @@ def record_run(topic_key: str, day: date | None = None, **counts) -> None:
 # ── fact_deps ─────────────────────────────────────────────────────────────────
 
 _FACTS_TTL = 300.0
-_facts_cache: tuple[float, list[dict]] = (0.0, [])
+# None = never loaded. Not 0.0: time.monotonic() counts from boot, so on a
+# machine up for under _FACTS_TTL an "empty at time 0" cache looked fresh.
+_facts_cache: Optional[tuple[float, list[dict]]] = None
 
 
 def clear_cache() -> None:
     global _facts_cache
-    _facts_cache = (0.0, [])
+    _facts_cache = None
 
 
 def _all_facts() -> list[dict]:
     global _facts_cache
-    at, facts = _facts_cache
-    if time.monotonic() - at < _FACTS_TTL:
-        return facts
+    if _facts_cache is not None and time.monotonic() - _facts_cache[0] < _FACTS_TTL:
+        return _facts_cache[1]
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
