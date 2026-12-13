@@ -33,7 +33,13 @@ jobs:
       - run: pytest -m "not integration and not schools_db"
 
   schools-db:
+    # 4 parallel shards, each with its own throwaway Postgres (tests/sharding.py).
+    name: schools-db (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: pgvector/pgvector:pg15  # Postgres 15 + pgvector (EVE migration 029)
@@ -62,3 +68,5 @@ jobs:
       # The pinned set production runs, plus the test tools.
       - run: pip install -r requirements.lock -r requirements-dev.txt
       - run: pytest -m schools_db
+        env:
+          ECALT_SHARD: ${{ matrix.shard }}/4

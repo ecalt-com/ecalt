@@ -339,7 +339,7 @@ Settings read from `.env`, so every test that depends on a `SCHOOL_*` flag patch
 
 `.github/workflows/backend.yml`:
 1. **unit-api**: Python 3.11, `pip install -r requirements.txt` (`requirements-dev.txt` arrives with the document fixtures), `DATABASE_URL=postgresql://x:y@127.0.0.1:1/none pytest -m "not integration and not schools_db"`. The 62 known failures are listed in `tests/known_failures.txt`; with `ECALT_KNOWN_FAILURES=xfail` (set only in CI) a conftest hook turns them into non-strict xfails, so the job is green today and any **new** failure turns it red. Local runs are unchanged. Shrinking that list is separate work.
-2. **schools-db**: Postgres service container → load the baseline schema + migrations → `pytest -m schools_db`.
+2. **schools-db**: Postgres service container → load the baseline schema + migrations → `pytest -m schools_db`, split into 4 parallel jobs (`ECALT_SHARD=i/4`, `tests/sharding.py`), each with its own Postgres.
 3. **contract**: CONTRACT-01 OpenAPI snapshot for the school routes.
 
 `.github/workflows/frontend.yml`: `npm ci && npm run build` (+ `npm run lint` once eslint is installed). Playwright runs **nightly** against dev, not on every push.

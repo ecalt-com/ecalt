@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+pytest_plugins = ["tests.sharding"]
+
 
 # ── Plan fixtures ──────────────────────────────────────────────────────────────
 
