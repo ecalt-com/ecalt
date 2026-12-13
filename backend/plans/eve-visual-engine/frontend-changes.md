@@ -135,3 +135,10 @@ E2E (dark mode, dev): run now (dry run), approve a pack, publish, see `dry_run` 
 - **Where:** the journey page on desktop and narrow screens. A `process_flow` visual whose step chips don't wrap (5+ chips) is wider than the lesson column.
 - **Cause:** in `components/StepNode.tsx` the step card's column (`pb-8 flex-1`) is a flex item with no `min-w-0`, so it grew to the diagram's width instead of letting `VisualCard`'s `overflow-x-auto` scroll it. (The lesson column in `Journey.tsx` already had `min-w-0`; the earlier note blamed it wrongly.)
 - **Fix:** `min-w-0` on that column. A long flow now scrolls sideways inside its own card at every width.
+
+## G-01 — card-verification guard (13 December 2026)
+
+No change is required: restricted profiles get the existing 403 `consent_pending`, and the profile picker already shows `verification_required`. Optional polish:
+- When a 403 `consent_pending` carries `detail.reason === "verification_required"`, say "A parent needs to verify this profile" instead of "waiting for parental approval", and link the parent to `/family`.
+- `POST /family/children` now returns `verification_waived` (true while card verification is skipped in testing mode). The Family dashboard may show a "testing mode: not verified" badge.
+- `GET /family/children/{uid}/consent` → `verification` now also has `verified_method`, `verifier`, `verification_waived_at`, `restricted_at`.

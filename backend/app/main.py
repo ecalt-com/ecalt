@@ -25,6 +25,8 @@ async def lifespan(_app: FastAPI):
     setup_logging(settings.LOG_LEVEL, settings.ENVIRONMENT)
     if settings.ENVIRONMENT != "development" and not settings.NOTIFICATION_SIGNING_SECRET:
         raise RuntimeError("NOTIFICATION_SIGNING_SECRET must be set in production")
+    from app.core.jurisdiction import check_card_verification_guard
+    check_card_verification_guard()  # G-01: production never runs with verification off for all
     # SMTP is blocked on most Railway plans — the Brevo HTTP API key is
     # effectively required in production; make the active transport auditable.
     email_transport = (

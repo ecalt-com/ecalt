@@ -8,6 +8,7 @@ from fastapi import Header, HTTPException, Depends, Request
 
 from app.core import cache_bus
 from app.core.config import settings
+from app.core.jurisdiction import restricted_for_verification
 
 _admin_cache: dict[str, tuple[bool, float]] = {}
 _ADMIN_CACHE_TTL = 60.0
@@ -396,11 +397,29 @@ def assert_account_active(uid: str) -> None:
                         else:
                             status = "school_suspended"
                     else:
-                        cur.execute("SELECT account_status, paused FROM users WHERE uid = %s", (uid,))
+                        cur.execute(
+                            """
+                            SELECT u.account_status, u.paused,
+                                   cs.verification_tier, cs.verification_status,
+                                   cs.verification_waived_at, fl.parent_uid
+                              FROM users u
+                         LEFT JOIN child_settings cs ON cs.child_uid = u.uid
+                         LEFT JOIN family_links fl
+                                ON fl.child_uid = u.uid AND fl.status = 'active'
+                             WHERE u.uid = %s
+                            """,
+                            (uid,),
+                        )
                         row = cur.fetchone()
                         # No row yet = user record mid-creation on first sign-in — allow.
                         if row and row.get("paused"):
                             status = "paused"
+                        elif row and restricted_for_verification(
+                                row.get("verification_tier"), row.get("verification_status"),
+                                row.get("verification_waived_at"), row.get("parent_uid")):
+                            # G-01 restricted mode: the card step was skipped in
+                            # testing and the waiver has ended.
+                            status = "verification_required"
                         else:
                             status = (row.get("account_status") if row else None) or "active"
             _status_cache[uid] = (status, now)
@@ -419,6 +438,18 @@ def assert_account_active(uid: str) -> None:
             detail={
                 "error": "consent_pending",
                 "message": "Your account is waiting for parental approval. Check your parent's inbox.",
+            },
+        )
+    if status == "verification_required":
+        # Same error code as consent_pending, so existing clients handle it;
+        # 'reason' lets the parent dashboard say what is missing.
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "consent_pending",
+                "reason": "verification_required",
+                "message": "A parent needs to verify this profile from the Family dashboard "
+                           "before it can be used.",
             },
         )
     if status == "paused":

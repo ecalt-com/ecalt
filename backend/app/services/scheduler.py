@@ -742,10 +742,11 @@ async def _consent_followup_dispatch() -> None:
                         (r["id"],),
                     )
                     cur.execute(
-                        "UPDATE child_settings SET verification_status = 'verified', verified_at = now() "
+                        "UPDATE child_settings SET verification_status = 'verified', verified_at = now(), "
+                        "verified_method = 'email_plus', verifier = %s "
                         "WHERE child_uid = %s AND verification_tier = 'email_plus' "
                         "  AND verification_status = 'unverified'",
-                        (r["uid"],),
+                        (r["parent_uid"], r["uid"]),
                     )
                     record_consent_event(
                         r["uid"], "followup_sent",
@@ -891,6 +892,7 @@ async def _family_lifecycle_dispatch() -> None:
     await _lifecycle_age_up()
     await _lifecycle_turn_13()
     await _lifecycle_pending_expiry()
+    await _lifecycle_unverified_waived()
     await _lifecycle_reconsent()
     await _lifecycle_retention()
 
@@ -1132,6 +1134,105 @@ async def _lifecycle_pending_expiry() -> None:
             logger.info("lifecycle.pending_expiry: deleted uid=%s", r["uid"])
         except Exception as e:
             logger.error("lifecycle.pending_expiry: uid=%s failed: %s", r["uid"], e)
+
+
+async def _lifecycle_unverified_waived() -> None:
+    """EVE blueprint G-01: profiles whose card step was waived in testing mode.
+
+    - Waiver ended (verification back on, or the parent is not a listed test
+      account): start the restricted-mode clock once and audit it. The request
+      path already blocks these profiles (auth.assert_account_active).
+    - Restricted for RESTRICTED_PROFILE_EXPIRY_DAYS: delete, only when
+      RESTRICTED_PROFILE_EXPIRY_ENABLED; otherwise log what would be deleted.
+    - Test-account profiles older than TEST_PROFILE_PURGE_DAYS: delete.
+    """
+    from app.core.auth import invalidate_status_cache
+    from app.core.config import settings
+    from app.core.database import get_db
+    from app.core.jurisdiction import restricted_for_verification
+    from app.services.account_service import delete_user_account
+    from app.services.consent_service import record_consent_event
+    from app.services.firebase_admin import purge_login
+
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT cs.child_uid AS uid, cs.verification_tier, cs.verification_status,
+                           cs.verification_waived_at, cs.restricted_at, cs.test_account,
+                           u.jurisdiction, u.created_at, fl.parent_uid
+                      FROM child_settings cs
+                      JOIN users u ON u.uid = cs.child_uid
+                 LEFT JOIN family_links fl
+                        ON fl.child_uid = cs.child_uid AND fl.status = 'active'
+                     WHERE cs.verification_waived_at IS NOT NULL
+                       AND cs.verification_status <> 'verified'
+                    """
+                )
+                rows = [dict(r) for r in cur.fetchall()]
+    except Exception as e:
+        logger.error("lifecycle.unverified_waived: query failed: %s", e)
+        return
+
+    now = datetime.now(timezone.utc)
+    expiry = timedelta(days=settings.RESTRICTED_PROFILE_EXPIRY_DAYS)
+    purge_days = settings.TEST_PROFILE_PURGE_DAYS
+    for r in rows:
+        uid = r["uid"]
+        try:
+            if (r.get("test_account") and purge_days > 0 and r.get("created_at")
+                    and r["created_at"] <= now - timedelta(days=purge_days)):
+                delete_user_account(uid, consent_event={
+                    "action": "expired", "parent_uid": r.get("parent_uid"),
+                    "method": "lifecycle", "jurisdiction": r.get("jurisdiction"),
+                    "details": {"trigger": "test_account_purge"},
+                })
+                await purge_login(uid)
+                logger.info("lifecycle.unverified_waived: purged test profile uid=%s", uid)
+                continue
+
+            if not restricted_for_verification(
+                    r.get("verification_tier"), r.get("verification_status"),
+                    r.get("verification_waived_at"), r.get("parent_uid")):
+                continue  # waiver still applies (testing mode for this parent)
+
+            restricted_at = r.get("restricted_at")
+            if restricted_at is None:
+                with get_db() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE child_settings SET restricted_at = now() "
+                            "WHERE child_uid = %s AND restricted_at IS NULL",
+                            (uid,),
+                        )
+                        record_consent_event(
+                            uid, "restricted", parent_uid=r.get("parent_uid"),
+                            method="lifecycle", jurisdiction=r.get("jurisdiction"),
+                            details={"trigger": "card_verification_waiver_ended"},
+                            cur=cur,
+                        )
+                invalidate_status_cache(uid)
+                logger.info("lifecycle.unverified_waived: restricted uid=%s", uid)
+                continue
+
+            if restricted_at <= now - expiry:
+                if not settings.RESTRICTED_PROFILE_EXPIRY_ENABLED:
+                    logger.warning(
+                        "lifecycle.unverified_waived: uid=%s restricted since %s is due for "
+                        "deletion; RESTRICTED_PROFILE_EXPIRY_ENABLED is off, kept",
+                        uid, restricted_at.isoformat(),
+                    )
+                    continue
+                delete_user_account(uid, consent_event={
+                    "action": "expired", "parent_uid": r.get("parent_uid"),
+                    "method": "lifecycle", "jurisdiction": r.get("jurisdiction"),
+                    "details": {"trigger": "verification_never_completed"},
+                })
+                await purge_login(uid)
+                logger.info("lifecycle.unverified_waived: deleted uid=%s", uid)
+        except Exception as e:
+            logger.error("lifecycle.unverified_waived: uid=%s failed: %s", uid, e)
 
 
 async def _lifecycle_reconsent() -> None:

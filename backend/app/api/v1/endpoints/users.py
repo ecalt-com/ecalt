@@ -28,6 +28,7 @@ from app.core.jurisdiction import (
     CONSENT_POLICY_VERSION,
     age_from_birth,
     is_hard_blocked,
+    card_verification_waived,
     required_verification_tier,
     requires_parental_consent,
 )
@@ -690,7 +691,9 @@ def consent_decide(body: ConsentDecisionRequest, request: Request):
         if row.get("birth_year") is not None:
             child_age = age_from_birth(row["birth_year"], row.get("birth_month"))
             tier = required_verification_tier(row.get("jurisdiction"), child_age)
-            if tier != "email_plus":
+            # The anonymous link has no parent account, so only a waiver for
+            # everyone (testing mode outside production) skips the card step.
+            if tier != "email_plus" and not card_verification_waived(None):
                 return {
                     "status": "verification_required",
                     "message": "This region requires identity verification. Please sign in "
