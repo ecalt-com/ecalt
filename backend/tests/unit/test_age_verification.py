@@ -310,7 +310,7 @@ def test_get_active_user_fails_closed_on_db_error():
     from app.core import auth as auth_module
 
     auth_module._status_cache.clear()
-    with patch("app.api.v1.endpoints.users.get_db", side_effect=Exception("db down")):
+    with patch("app.core.database.get_db", side_effect=Exception("db down")):
         with pytest.raises(HTTPException) as exc:
             auth_module.get_active_user(uid="some-uid")
 
