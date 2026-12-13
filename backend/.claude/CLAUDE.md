@@ -270,6 +270,8 @@ Jobs must catch and log their own exceptions.
 | `MAX_CHILDREN_PER_PARENT` | `5` | |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | empty | Firebase Admin REST — purging under-13 / deleted-account logins |
 | `VISUAL_INTELLIGENCE_ENABLED`, `VISUAL_NATIVE_RENDER_ENABLED`, `VISUAL_RETRIEVAL_ENABLED`, `VISUAL_IMAGE_GENERATION_ENABLED`, `VISUAL_VIDEO_GENERATION_ENABLED`, `VISUAL_TELEMETRY_ENABLED` | `False` | Visual learning objects; disabled → API returns no visual |
+| `CARD_VERIFICATION_REQUIRED` | `True` | Off (production today, until launch) = card step skipped for everyone. Skipped profiles keep tier `card` + `verification_waived_at`; when it is switched on they get 403 `consent_pending` (`reason: verification_required`) until a parent verifies (EVE G-01, `plans/eve-visual-engine/adr/0001-g01-card-verification-guard.md`) |
+| `RESTRICTED_PROFILE_EXPIRY_DAYS` / `RESTRICTED_PROFILE_EXPIRY_ENABLED` | `14` / `False` | Nightly lifecycle: after launch, restricted waived profiles are deleted after N days, only when enabled (else logged) |
 | `GEO_DEFAULT_COUNTRY` | `IN` | Fallback for `/geo/country` (drives Razorpay vs Stripe) |
 | `SCHOOLS_ENABLED` | `False` | `/schools`, `/school-invites`, `/admin/schools` 404 while off. Journey queries reference `journeys.school_id` regardless of the flag, so any database this code runs against needs migration `014_schools.sql` (applied to the Supabase project on 2026-10-12) |
 | `SCHOOL_DPA_VERSION` / `SCHOOL_INVITE_TTL_DAYS` | `2026-10` / `7` | Bump the DPA version when its text changes — owners must accept again |

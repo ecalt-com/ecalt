@@ -130,6 +130,7 @@ def test_create_child_under_13_allowed_with_flag_and_chat_off(client):
     with (
         patch("app.api.v1.endpoints.family.get_db") as mock_get_db,
         patch("app.api.v1.endpoints.family.settings.ENABLE_MANAGED_CHILDREN", True),
+        patch("app.core.config.settings.CARD_VERIFICATION_REQUIRED", True),
         patch("app.services.profile_service.has_pin", return_value=True),
         patch("app.services.profile_service.new_profile_uid", return_value=CHILD_UID),
         patch("app.api.v1.endpoints.family.asyncio.ensure_future"),
@@ -152,8 +153,8 @@ def test_create_child_under_13_allowed_with_flag_and_chat_off(client):
         c for c in mock_cur.execute.call_args_list
         if "INSERT INTO child_settings" in str(c[0][0])
     ]
-    # chat off + card verification tier for under-13s
-    assert settings_calls and settings_calls[0][0][1] == (CHILD_UID, False, "card")
+    # chat off + card verification tier for under-13s, not waived
+    assert settings_calls and settings_calls[0][0][1] == (CHILD_UID, False, "card", False)
 
 
 def _paid_sub(**overrides):

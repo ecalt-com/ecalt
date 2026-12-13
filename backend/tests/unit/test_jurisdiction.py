@@ -87,11 +87,14 @@ def test_india_needs_card_for_all_minors(monkeypatch):
     assert required_verification_tier("in", 17) == "card"
 
 
-def test_no_card_for_anyone_when_verification_disabled(monkeypatch):
+def test_tier_is_policy_even_when_verification_disabled(monkeypatch):
+    """G-01: switching verification off waives the card step; it no longer
+    downgrades the tier, so waived profiles can be restricted later."""
     from app.core.config import settings
     monkeypatch.setattr(settings, "CARD_VERIFICATION_REQUIRED", False)
-    for country, age in [("IN", 14), ("IN", 12), ("US", 10), (None, 12), ("DE", 16)]:
-        assert required_verification_tier(country, age) == "email_plus"
+    assert required_verification_tier("IN", 14) == "card"
+    assert required_verification_tier("US", 10) == "card"
+    assert required_verification_tier("DE", 16) == "email_plus"
 
 
 def test_card_verification_is_required_by_default():

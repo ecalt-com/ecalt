@@ -80,12 +80,34 @@ def required_verification_tier(country: Optional[str], age: int) -> str:
                     apply at 13+; GDPR asks for "reasonable efforts").
     - 'id':         third-party ID/age verification — reserved for Phase 2+
                     providers (Privo/Yoti/k-ID); never returned yet.
+
+    This is the policy alone. Whether the card step is skipped in testing mode
+    is a separate question (card_verification_waived): a waived profile still
+    stores the 'card' tier, so it can be restricted once testing ends.
     """
-    from app.core.config import settings
-    if not settings.CARD_VERIFICATION_REQUIRED:
-        return "email_plus"  # testing mode: no Stripe step for anyone
     if is_hard_blocked(age):
         return "card"
     if country and country.strip().upper() == "IN":
         return "card"
     return "email_plus"
+
+
+# ── Card-verification testing mode (EVE blueprint G-01, section 14.4) ──────────
+#
+# CARD_VERIFICATION_REQUIRED=false skips the card step everywhere so the team
+# can test without Stripe; it is switched on at launch (decision D7). A profile
+# whose card step was skipped keeps the 'card' tier and is marked waived, so the
+# moment verification is switched on it is restricted until a parent verifies.
+
+def card_verification_waived() -> bool:
+    """True while card verification is switched off (testing mode)."""
+    from app.core.config import settings
+    return not settings.CARD_VERIFICATION_REQUIRED
+
+
+def restricted_for_verification(tier: Optional[str], status: Optional[str], waived_at) -> bool:
+    """A profile whose card step was skipped and never done is restricted once
+    card verification is switched on."""
+    return (tier == "card" and waived_at is not None
+            and status != "verified"
+            and not card_verification_waived())

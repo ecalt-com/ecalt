@@ -22,10 +22,15 @@ class Settings(BaseSettings):
     ENABLE_MANAGED_CHILDREN: bool = False
     MAX_CHILDREN_PER_PARENT: int = 5
     # Stripe card verification of the parent (under-13s everywhere, minors in India).
-    # Set false (Railway env) ONLY while testing: every minor profile then uses the
-    # email-plus tier, so no Stripe step. Consent, age rules and parental controls
-    # are unchanged. Turn back on (or delete the variable) before a real launch.
+    # Set false (Railway env) ONLY while testing: the Stripe step is skipped for
+    # everyone. Profiles created meanwhile keep the card tier and are marked
+    # waived; when this is switched back on (at launch) they are restricted until
+    # a parent verifies (EVE G-01, plans/eve-visual-engine/adr/0001).
     CARD_VERIFICATION_REQUIRED: bool = True
+    # Restricted waived profiles are deleted after this many days restricted, only
+    # when RESTRICTED_PROFILE_EXPIRY_ENABLED is true; until then the nightly job logs them.
+    RESTRICTED_PROFILE_EXPIRY_DAYS: int = 14
+    RESTRICTED_PROFILE_EXPIRY_ENABLED: bool = False
     # Supabase Storage — hero images bucket. Service-role key is required for
     # uploads (bypasses RLS); leave empty to disable image generation entirely.
     SUPABASE_URL: str = ""
