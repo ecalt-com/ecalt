@@ -149,8 +149,18 @@ def resolve_verified_plan(
     order_id: str | None = None,
     subscription_id: str | None = None,
 ) -> str:
+    """resolve_verified_purchase, returning only the plan id."""
+    return resolve_verified_purchase(uid, payment_id, order_id, subscription_id)[0]
+
+
+def resolve_verified_purchase(
+    uid: str,
+    payment_id: str,
+    order_id: str | None = None,
+    subscription_id: str | None = None,
+) -> tuple[str, dict]:
     """Confirm with Razorpay that `payment_id` is captured money for `uid`, and return
-    the plan the purchase was created for.
+    the plan the purchase was created for and the captured payment.
 
     The plan comes from the notes our server wrote on the order or subscription
     when it was created, never from the browser. Call only after the checkout
@@ -202,4 +212,4 @@ def resolve_verified_plan(
     if not plan_id:
         logger.error("razorpay.verify.no_plan ref=%s", subscription_id or order_id)
         raise PurchaseVerificationError(400, "Purchase has no plan attached")
-    return plan_id
+    return plan_id, payment

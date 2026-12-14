@@ -1511,6 +1511,20 @@ async def _school_offboarding_dispatch() -> None:
         logger.error("school_offboarding_dispatch failed: %s", e)
 
 
+async def _gst_invoice_backfill() -> None:
+    """GST (plans/global-payments/tax.md): issue any tax invoice or credit note
+    a webhook missed, for the last 3 days. Idempotent."""
+    try:
+        from app.services import tax_invoice_service as tax
+        if not tax.is_enabled():
+            return
+        import asyncio
+        counts = await asyncio.to_thread(tax.backfill, 3)
+        logger.info("gst_invoice_backfill: %s", counts)
+    except Exception as e:
+        logger.error("gst_invoice_backfill failed: %s", e)
+
+
 async def _eve_global_spend_check() -> None:
     """EVE (plans/eve-visual-engine Phase 1): stop generated images (tier T2)
     while total AI spend is over the global % of revenue, lift it once back under."""
@@ -1611,6 +1625,7 @@ def setup_scheduler() -> AsyncIOScheduler:
         (_prune_learning_events,       "cron", {"hour": 4, "minute": 55},  "prune_learning_events"),
         (_prune_cache_invalidations,   "cron", {"hour": 4, "minute": 58},  "prune_cache_invalidations"),
         (_school_offboarding_dispatch, "cron", {"hour": 4, "minute": 40},  "school_offboarding_dispatch"),
+        (_gst_invoice_backfill,        "cron", {"hour": 3, "minute": 10},  "gst_invoice_backfill"),
         (_school_jobs_health,          "cron", {"minute": "*/15"},         "school_jobs_health"),
         (_eve_global_spend_check,      "cron", {"hour": "*/6", "minute": 5}, "eve_global_spend_check"),
         (_eve_qa_sampling,             "cron", {"day_of_week": "mon",

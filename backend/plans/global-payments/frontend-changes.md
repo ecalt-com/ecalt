@@ -30,3 +30,9 @@ Backend plan: [README.md](README.md). Frontend lives in `../../frontend` (Vite/R
 
 ## E2E (per phase, dark mode)
 Playwright against the Vercel dev deployment + Railway dev with test keys: Razorpay test-mode success, failure and close-tab-before-handler; Stripe test card success, decline and 3DS. Record in dark mode.
+
+## GST invoices (built backend, tax.md)
+- Account / billing page: **Invoices** list from `GET /api/v1/invoices` (hide the section when `enabled` is false). Columns: number, date, description, total (`gross_minor` + `currency`), type (invoice / credit note). Download button → `GET /api/v1/invoices/{id}/pdf` (send the auth header; save the blob as the filename from `Content-Disposition`).
+- Pricing page (India): show "incl. GST" under INR prices.
+- Optional later: ask Indian parents for their state at checkout (saves a correct place of supply for inter-state IGST); send it to the backend for `Evidence.state_code`.
+- Admin: **Tax** tab: month picker, documents table with PDF links, three CSV download buttons (`/admin/tax/reports/register|b2cs|exports?month=`), and a "Backfill last N days" button (`POST /admin/tax/backfill?days=`).

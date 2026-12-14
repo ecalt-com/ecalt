@@ -61,6 +61,20 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_SECRET: str = ""
     RAZORPAY_WEBHOOK_SECRET: str = ""
 
+    # GST tax invoices (plans/global-payments/tax.md). Off until ECALT's GSTIN
+    # is configured; an invalid GSTIN keeps it off (logged at startup).
+    GST_ENABLED: bool = False
+    GST_GSTIN: str = ""                 # 15 chars; first two digits = state code
+    GST_LEGAL_NAME: str = ""
+    GST_TRADE_NAME: str = "ECALT"
+    GST_ADDRESS: str = ""               # registered address, printed on invoices
+    GST_LUT_ARN: str = ""               # LUT reference; empty = exports charge IGST
+    GST_SAC_CODE: str = "999293"        # VERIFY with the CA
+    GST_RATE_BP: int = 1800             # 18%
+    GST_EFFECTIVE_FROM: str = ""        # ISO date; no invoices for payments before it
+    GST_INVOICE_PREFIX: str = "INV"
+    GST_CREDIT_NOTE_PREFIX: str = "CN"
+
     # Notification channels — Brevo HTTP API (preferred) or SMTP fallback
     BREVO_API_KEY: str = ""
     SMTP_HOST: str = ""

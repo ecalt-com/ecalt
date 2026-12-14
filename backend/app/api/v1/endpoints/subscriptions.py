@@ -3,6 +3,7 @@ import json
 from datetime import date
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.core.limiter import limiter
@@ -14,6 +15,7 @@ logger = get_logger(__name__)
 from app.core.config import settings
 from app.core.database import get_db
 from app.services.subscription_service import upsert_subscription_from_stripe
+from app.services import tax_invoice_service as tax_invoices
 
 router = APIRouter()
 
@@ -311,7 +313,7 @@ def verify_razorpay_payment(
         )
 
     from app.services.razorpay_service import (
-        PurchaseVerificationError, resolve_verified_plan, verify_razorpay_signature,
+        PurchaseVerificationError, resolve_verified_purchase, verify_razorpay_signature,
     )
     if not verify_razorpay_signature(ref_id, body.razorpay_payment_id, body.razorpay_signature):
         raise HTTPException(status_code=400, detail="Invalid payment signature")
@@ -331,7 +333,7 @@ def verify_razorpay_payment(
     # account, and take the plan from the notes our server wrote when it created
     # the order or subscription. body.plan_id is never trusted.
     try:
-        plan_id = resolve_verified_plan(
+        plan_id, payment = resolve_verified_purchase(
             uid,
             body.razorpay_payment_id,
             order_id=None if body.razorpay_subscription_id else body.razorpay_order_id,
@@ -353,6 +355,7 @@ def verify_razorpay_payment(
         razorpay_last_payment_id=body.razorpay_payment_id,
         payment_gateway="razorpay",
     )
+    tax_invoices.on_razorpay_payment(uid, payment, plan_id)
     return {"success": True}
 
 
@@ -428,6 +431,17 @@ async def razorpay_webhook(request: Request):
     except (KeyError, TypeError, AttributeError) as exc:
         logger.error("razorpay.webhook.parse_error event=%s error=%s", event_type, exc)
         return {"received": True}
+
+    # GST invoices and credit notes (never raise; the daily backfill covers misses).
+    entities = event.get("payload") or {}
+    if event_type in ("payment.captured", "subscription.charged", "order.paid"):
+        payment = (entities.get("payment") or {}).get("entity")
+        if isinstance(payment, dict):
+            await run_in_threadpool(tax_invoices.on_razorpay_payment_event, payment)
+    elif event_type == "refund.processed":
+        refund = (entities.get("refund") or {}).get("entity")
+        if isinstance(refund, dict):
+            await run_in_threadpool(tax_invoices.on_razorpay_refund, refund)
 
     # payment.failed: no subscription change needed, just log for support
     return {"received": True}
@@ -519,6 +533,12 @@ async def stripe_webhook(request: Request):
             "stripe.webhook.subscription_updated",
             extra={"sub_id": sub.id, "status": sub.status, "uid": uid},
         )
+
+    elif event["type"] == "invoice.paid":
+        await run_in_threadpool(tax_invoices.on_stripe_invoice_paid, event["data"]["object"])
+
+    elif event["type"] == "charge.refunded":
+        await run_in_threadpool(tax_invoices.on_stripe_charge_refunded, event["data"]["object"])
 
     elif event["type"] == "customer.subscription.deleted":
         sub = event["data"]["object"]

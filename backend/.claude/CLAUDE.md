@@ -244,6 +244,8 @@ Built on `family_links` + `child_settings`, per uid: dashboard (overview/activit
 - **Stripe:** checkout session → webhook (`STRIPE_WEBHOOK_SECRET`) → `upsert_subscription_from_stripe`.
 - **Razorpay:** subscription or one-off order → client checkout → server-side signature verification + webhook (`RAZORPAY_WEBHOOK_SECRET`). Plans carry `base_price_inr_paise` for INR pricing.
 - Keep Stripe and Razorpay behaviour in parity — `tests/unit/test_payment_gateway_parity.py` enforces it.
+- `/razorpay/verify` grants the plan from the order/subscription **notes** our server wrote (never the request body) and needs a captured payment (`razorpay_service.resolve_verified_purchase`).
+- **GST invoices** (`plans/global-payments/tax.md`): every captured payment gets a tax invoice and every refund a credit note, from the verify route, the webhooks (`payment.captured`, `subscription.charged`, `refund.processed`; Stripe `invoice.paid`, `charge.refunded`) and a daily backfill. Hooks never raise. `tax_documents` rows can't be deleted and account deletion keeps them (GST retention).
 
 ---
 
@@ -273,6 +275,7 @@ Jobs must catch and log their own exceptions.
 | `CARD_VERIFICATION_REQUIRED` | `True` | Off (production today, until launch) = card step skipped for everyone. Skipped profiles keep tier `card` + `verification_waived_at`; when it is switched on they get 403 `consent_pending` (`reason: verification_required`) until a parent verifies (EVE G-01, `plans/eve-visual-engine/adr/0001-g01-card-verification-guard.md`) |
 | `RESTRICTED_PROFILE_EXPIRY_DAYS` / `RESTRICTED_PROFILE_EXPIRY_ENABLED` | `14` / `False` | Nightly lifecycle: after launch, restricted waived profiles are deleted after N days, only when enabled (else logged) |
 | `GEO_DEFAULT_COUNTRY` | `IN` | Fallback for `/geo/country` (drives Razorpay vs Stripe) |
+| `GST_ENABLED` + `GST_GSTIN`, `GST_LEGAL_NAME`, `GST_ADDRESS`, `GST_LUT_ARN`, `GST_SAC_CODE`, `GST_RATE_BP`, `GST_EFFECTIVE_FROM`, `GST_INVOICE_PREFIX`, `GST_CREDIT_NOTE_PREFIX` | off | GST tax invoices + credit notes (`services/gst.py` rules, `tax_invoice_service.py`, `/invoices`, `/admin/tax`). An invalid GSTIN/missing name or address keeps it off (`gst.misconfigured`). Needs migration `033_tax_invoices.sql`. `plans/global-payments/tax.md` |
 | `SCHOOLS_ENABLED` | `False` | `/schools`, `/school-invites`, `/admin/schools` 404 while off. Journey queries reference `journeys.school_id` regardless of the flag, so any database this code runs against needs migration `014_schools.sql` (applied to the Supabase project on 2026-10-12) |
 | `SCHOOL_DPA_VERSION` / `SCHOOL_INVITE_TTL_DAYS` | `2026-10` / `7` | Bump the DPA version when its text changes — owners must accept again |
 | `SCHOOL_STUDENT_SESSION_HOURS` | `12` | School students' sessions end this long after sign-in (`auth_time`) → 401 `school_session_expired`. Student sign-in also needs `FIREBASE_SERVICE_ACCOUNT_JSON` (custom tokens) — 503 `login_unavailable` without it |
@@ -311,6 +314,7 @@ Other env vars (see `.env.example`): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `FIR
 | `course-content-quality/` | Content-quality improvements for generated courses |
 | `visual-intelligence/` | Visual learning objects pipeline |
 | `school-courses/` | Schools: tenants, student accounts, classes, PDF/Word → AI courses, updates, analytics. `TRACKER.md` (tickets/decisions/risks), `TESTING.md` (testing model + release gates) |
+| `global-payments/` | Razorpay/Stripe payments blueprint adapted to Railway + Supabase (README), GST invoicing (`tax.md`), frontend changes |
 | `feature-improvements/` | Backlog drafted 2026-11-22 from a code survey and production data: the notification queue flood (P0), activation and retention work (lazy quizzes, learning funnel, spaced review, share previews), reach features, platform health |
 
 ---

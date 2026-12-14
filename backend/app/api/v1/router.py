@@ -3,7 +3,7 @@ from app.api.v1.endpoints import (
     health, spark, explore, journeys, session, users, progress, passport, sitemap,
     chat, knowledge, subscriptions, admin, admin_eve, mind_signature, coupons, notifications, geo, quiz,
     family, schools, admin_schools, school_roster, school_login, school_documents, school_courses,
-    school_student, events, share, review, app_config,
+    school_student, events, share, review, app_config, invoices,
 )
 from app.core.school_auth import require_schools_enabled
 
@@ -23,6 +23,8 @@ api_router.include_router(knowledge.router,     prefix="/knowledge",     tags=["
 api_router.include_router(subscriptions.router, prefix="/subscriptions", tags=["subscriptions"])
 api_router.include_router(admin.router,         prefix="/admin",         tags=["admin"])
 api_router.include_router(admin_eve.router,     prefix="/admin/eve",     tags=["admin"])
+api_router.include_router(invoices.admin_router, prefix="/admin/tax",     tags=["admin"])
+api_router.include_router(invoices.router,       prefix="/invoices",      tags=["invoices"])
 api_router.include_router(mind_signature.router, prefix="/mind-signature", tags=["mind-signature"])
 api_router.include_router(coupons.router,       prefix="/coupons",        tags=["coupons"])
 api_router.include_router(notifications.router, prefix="/notifications",  tags=["notifications"])
