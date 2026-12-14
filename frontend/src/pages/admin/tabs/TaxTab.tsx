@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Download, FileSpreadsheet, Loader2, Receipt, RefreshCw } from 'lucide-react'
 import clsx from 'clsx'
 import {
@@ -31,20 +31,27 @@ export function TaxTab({ getToken }: TaxTabProps) {
   const [days, setDays] = useState(3)
   const [backfill, setBackfill] = useState<BackfillResult | null>(null)
 
+  // Only the latest request may update the table: switching months quickly
+  // must not let an older month's answer overwrite the newer one.
+  const latest = useRef(0)
+
   const load = useCallback(async () => {
+    const id = ++latest.current
     setLoading(true)
     setError(null)
     try {
       const token = await getToken()
       if (!token) return
       const res = await adminTaxDocuments(month, token)
+      if (id !== latest.current) return
       setEnabled(res.enabled)
       setDocs(res.documents)
     } catch (e) {
+      if (id !== latest.current) return
       setError(e instanceof Error ? e.message : 'Could not load documents')
       setDocs([])
     } finally {
-      setLoading(false)
+      if (id === latest.current) setLoading(false)
     }
   }, [getToken, month])
 
