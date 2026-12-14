@@ -3,7 +3,17 @@
 **Source:** `ECALT Global Payments Blueprint — Razorpay, End to End.pdf` (CTO blueprint v1.0, 12 Dec 2026, sections 1–20, scenarios S1–S24, epics E1–E12).
 **Compared against:** this repo on `feature/dev` as of 2026-12-13.
 **Stack constraint (decided 2026-12-13):** no AWS. Frontend on Vercel, API and background work on Railway, data in Supabase Postgres. Every AWS piece in the blueprint is mapped onto that stack (section 3).
-**Status:** plan reviewed 2026-12-13 (D1, D4, D5, D5b, D7 decided; D6 with a CA). Hotfix H done on `feature/dev` (dbab9b9, 1548cb2), live on Railway dev, **not yet on prod**. P0 not started.
+**Status:** plan reviewed 2026-12-13 (D1, D4, D5, D5b, D7 decided; D6 built, see [tax.md](tax.md)). Hotfix H live on prod (PR #45, master 83938dc). P0 not started.
+
+### Pending tasks
+
+| # | Task | Owner | Blocks |
+|---|---|---|---|
+| T1 | **Razorpay: register `https://ecalt-dev.vercel.app` as a website on the test-mode account** (Dashboard → Test mode → Account & Settings → website details; or ask Razorpay support to whitelist it for key `rzp_test_StPjb40VMrIlPb`). Checkout on dev fails today with `BAD_REQUEST_ERROR` "Payment blocked as website does not match registered website(s)" (`payment_risk_check_failed`, seen 2026-12-14). Always test on this stable alias, not per-deploy preview URLs | User (Razorpay Dashboard) | Any test-mode payment on dev |
+| T2 | After T1: run a test-mode Razorpay checkout on dev (verify route + capture wait, GST invoice issued) | Claude | — |
+| T3 | Before launch: production domain registered on the **live** Razorpay account | User | Live payments, international enablement |
+| T4 | GST go-live checklist ([tax.md](tax.md)): CA sign-off, LUT, price decision, migration 033 on prod, Railway prod env, webhook events | User + Claude | GST on prod |
+
 
 ---
 
