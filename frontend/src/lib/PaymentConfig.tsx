@@ -5,16 +5,18 @@ interface PaymentConfig {
   razorpayKeyId: string
   /** GST invoicing is on: INR prices are GST-inclusive. */
   gstEnabled: boolean
+  /** 'razorpay': Razorpay takes every payment (USD outside India); 'auto': Razorpay in India, Stripe elsewhere. */
+  paymentGateway: 'auto' | 'razorpay'
   loading: boolean
 }
 
 const PaymentConfigContext = createContext<PaymentConfig>({
-  stripePublishableKey: '', razorpayKeyId: '', gstEnabled: false, loading: true,
+  stripePublishableKey: '', razorpayKeyId: '', gstEnabled: false, paymentGateway: 'auto', loading: true,
 })
 
 export function PaymentConfigProvider({ children }: { children: React.ReactNode }) {
   const [config, setConfig] = useState<PaymentConfig>({
-    stripePublishableKey: '', razorpayKeyId: '', gstEnabled: false, loading: true,
+    stripePublishableKey: '', razorpayKeyId: '', gstEnabled: false, paymentGateway: 'auto', loading: true,
   })
 
   useEffect(() => {
@@ -24,6 +26,7 @@ export function PaymentConfigProvider({ children }: { children: React.ReactNode 
         stripePublishableKey: d.stripe_publishable_key ?? '',
         razorpayKeyId: d.razorpay_key_id ?? '',
         gstEnabled: d.gst_enabled === true,
+        paymentGateway: d.payment_gateway === 'razorpay' ? 'razorpay' : 'auto',
         loading: false,
       }))
       .catch(() => setConfig(prev => ({ ...prev, loading: false })))

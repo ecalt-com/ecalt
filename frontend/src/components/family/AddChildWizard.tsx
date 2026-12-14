@@ -6,7 +6,9 @@ import { useProfiles } from '../../lib/ProfileContext'
 import { apiErrorCode, type ApiError } from '../../lib/api'
 import { AVATAR_KEYS } from '../../lib/avatars'
 import AvatarPicker from './AvatarPicker'
-import { createChild, setParentPin, startCardVerification, verifyParentPin, type CreateChildResponse } from '../../lib/familyApi'
+import { createChild, setParentPin, verifyParentPin, type CreateChildResponse } from '../../lib/familyApi'
+import { runCardCheck, CardCheckError } from '../../lib/cardCheck'
+import { usePaymentConfig } from '../../lib/PaymentConfig'
 import { setParentUnlock } from '../../lib/profileStore'
 import PinPad from './PinPad'
 
@@ -26,7 +28,7 @@ const MONTHS = [
 type Step = 'pin' | 'details' | 'consent' | 'done'
 
 export default function AddChildWizard({ onClose, onCreated }: Props) {
-  const { getToken } = useAuth()
+  const { getToken, user } = useAuth()
   const { country } = useGeo()
   const { pinSet, markPinSet, refresh: refreshProfiles } = useProfiles()
   const currentYear = new Date().getFullYear()
@@ -48,6 +50,8 @@ export default function AddChildWizard({ onClose, onCreated }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [created, setCreated] = useState<CreateChildResponse | null>(null)
   const [startingVerify, setStartingVerify] = useState(false)
+  const [cardVerified, setCardVerified] = useState(false)
+  const { paymentGateway } = usePaymentConfig()
 
   const detailsValid = name.trim().length > 0 && year !== '' && month !== ''
   const pinValid = pin.length >= 4 && pin === pinConfirm
@@ -120,18 +124,26 @@ export default function AddChildWizard({ onClose, onCreated }: Props) {
     setStartingVerify(true)
     setError(null)
     try {
-      const token = await getToken()
-      if (!token) throw new Error('Session expired — please sign in again.')
-      const { checkout_url } = await startCardVerification(created.child_uid, token)
-      window.location.href = checkout_url
+      const result = await runCardCheck(created.child_uid, getToken, user?.email)
+      if (result === 'redirected') return
+      if (result === 'verified') {
+        setCardVerified(true)
+        onCreated()
+      }
+      setStartingVerify(false)
     } catch (err: unknown) {
       const code = apiErrorCode(err)
       setError(code === 'not_configured'
         ? 'Card verification is temporarily unavailable. You can start it later from the dashboard.'
-        : 'Could not start card verification. You can retry from the dashboard.')
+        : code === 'verification_incomplete'
+          ? "The card check wasn't completed. You can retry here or from the dashboard."
+          : err instanceof CardCheckError
+            ? err.message
+            : 'Could not start card verification. You can retry from the dashboard.')
       setStartingVerify(false)
     }
   }
+
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm" role="dialog" aria-modal="true">
@@ -305,11 +317,22 @@ export default function AddChildWizard({ onClose, onCreated }: Props) {
             <p className="text-sm text-slate-700 dark:text-slate-300 mb-2">
               <span className="font-semibold">{created.display_name}</span>'s profile is set up.
             </p>
-            {created.verification_required ? (
+            {created.verification_required && cardVerified ? (
+              <>
+                <p className="text-sm text-emerald-700 dark:text-emerald-400 mb-5">
+                  Card verified — the profile is active. The check amount is being refunded.
+                </p>
+                <button onClick={onClose} className="w-full btn-primary">Done</button>
+              </>
+            ) : created.verification_required ? (
               <>
                 <p className="text-sm text-slate-600 dark:text-slate-400 mb-5">
                   One last step: your region requires a quick card check to verify you're an adult.
-                  <span className="font-medium"> €0/₹0 — card check only, nothing is charged.</span>
+                  <span className="font-medium">
+                    {paymentGateway === 'razorpay'
+                      ? ' ₹1 (or $1) is charged and refunded straight away.'
+                      : ' €0/₹0 — card check only, nothing is charged.'}
+                  </span>
                 </p>
                 <button
                   onClick={handleVerifyCard}

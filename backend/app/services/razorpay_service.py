@@ -15,10 +15,20 @@ def _idempotency_key(*parts: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
-def provision_razorpay_plan(plan_id: str, name: str, amount_paise: int) -> str:
+CARD_CHECK_PURPOSE = "consent_verification"
+
+
+def razorpay_for_everyone() -> bool:
+    """PAYMENT_GATEWAY=razorpay: Razorpay takes every payment, Stripe is unused."""
+    return (settings.PAYMENT_GATEWAY or "").strip().lower() == "razorpay"
+
+
+def provision_razorpay_plan(plan_id: str, name: str, amount_paise: int, currency: str = "INR") -> str:
     """
     Creates a Razorpay Plan for a subscription tier. Called once per plan from the
-    admin panel. Returns the Razorpay plan_id ("plan_XXXX").
+    admin panel. Returns the Razorpay plan_id ("plan_XXXX"). `amount_paise` is in
+    the currency's smallest unit (paise for INR, cents for USD); a plan has one
+    currency, so USD needs its own plan (and Razorpay international payments).
 
     Requires the Razorpay account to have Subscriptions enabled (Dashboard → Settings).
     """
@@ -31,9 +41,9 @@ def provision_razorpay_plan(plan_id: str, name: str, amount_paise: int) -> str:
             "item": {
                 "name": name,
                 "amount": amount_paise,
-                "currency": "INR",
+                "currency": currency,
             },
-            "notes": {"plan_id": plan_id, "app": "ecalt"},
+            "notes": {"plan_id": plan_id, "app": "ecalt", "currency": currency},
         })
     except (_rzp.errors.BadRequestError, _rzp.errors.ServerError) as e:
         logger.error("razorpay.provision.error plan_id=%s error=%s", plan_id, e)
@@ -80,19 +90,39 @@ def get_razorpay_client():
     return razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
 
 
-def create_razorpay_order(amount_paise: int, plan_id: str, uid: str) -> dict:
-    """Create a Razorpay order. Returns order dict with id, amount, currency."""
+def create_razorpay_order(amount_paise: int, plan_id: str, uid: str, currency: str = "INR") -> dict:
+    """Create a Razorpay order. Returns order dict with id, amount, currency.
+    `amount_paise` is in the currency's smallest unit."""
     client = get_razorpay_client()
     order = client.order.create(
         {
             "amount": amount_paise,
-            "currency": "INR",
+            "currency": currency,
             "receipt": f"ecalt_{plan_id}_{uid[:8]}",
             "notes": {"uid": uid, "plan_id": plan_id},
         },
-        headers={"X-Razorpay-Idempotency-Key": _idempotency_key(uid, plan_id, str(amount_paise))},
+        headers={"X-Razorpay-Idempotency-Key": _idempotency_key(uid, plan_id, str(amount_paise), currency)},
     )
     return order
+
+
+def create_card_check_order(uid: str, child_uid: str, country: str) -> dict:
+    """Order for the parental card check: INR 1 in India, USD 1 elsewhere,
+    refunded as soon as it is confirmed. The notes carry no plan, so the order
+    can never grant a plan or produce a tax invoice."""
+    india = (country or "").upper() == "IN"
+    currency = "INR" if india else "USD"
+    amount = settings.CARD_CHECK_AMOUNT_INR_PAISE if india else settings.CARD_CHECK_AMOUNT_USD_CENTS
+    client = get_razorpay_client()
+    return client.order.create(
+        {
+            "amount": amount,
+            "currency": currency,
+            "receipt": f"ecalt_verify_{child_uid[-12:]}",
+            "notes": {"uid": uid, "child_uid": child_uid, "purpose": CARD_CHECK_PURPOSE},
+        },
+        headers={"X-Razorpay-Idempotency-Key": _idempotency_key(uid, child_uid, CARD_CHECK_PURPOSE, currency)},
+    )
 
 
 def verify_razorpay_signature(ref_id: str, payment_id: str, signature: str) -> bool:
@@ -213,3 +243,59 @@ def resolve_verified_purchase(
         logger.error("razorpay.verify.no_plan ref=%s", subscription_id or order_id)
         raise PurchaseVerificationError(400, "Purchase has no plan attached")
     return plan_id, payment
+
+
+
+def confirm_card_check(uid: str, child_uid: str, order_id: str, payment_id: str) -> dict:
+    """Confirm a parental card check: the payment is captured, belongs to the
+    order, and the order was made for this parent and child. Refunds it, and
+    returns {"payment_id", "amount", "currency", "refund_id"|None,
+    "card_country"}. Call only after the checkout signature is verified."""
+    client = get_razorpay_client()
+    try:
+        payment = client.payment.fetch(payment_id)
+        order = client.order.fetch(order_id)
+    except Exception as e:
+        logger.error("razorpay.card_check.fetch_failed payment_id=%s error=%s", payment_id, type(e).__name__)
+        raise PurchaseVerificationError(503, "Could not verify the card with Razorpay") from e
+
+    waited = 0.0
+    while payment.get("status") == "authorized" and waited < _CAPTURE_WAIT_SECONDS:
+        time.sleep(_CAPTURE_POLL_SECONDS)
+        waited += _CAPTURE_POLL_SECONDS
+        try:
+            payment = client.payment.fetch(payment_id)
+        except Exception:
+            break
+
+    if payment.get("order_id") != order_id:
+        raise PurchaseVerificationError(400, "Payment and order ID mismatch")
+    notes = _notes(order)
+    if (notes.get("purpose") != CARD_CHECK_PURPOSE or notes.get("uid") != uid
+            or notes.get("child_uid") != child_uid):
+        logger.warning("razorpay.card_check.mismatch uid=%s order_id=%s", uid, order_id)
+        raise PurchaseVerificationError(403, "This verification is not yours")
+    if payment.get("status") not in ("captured", "refunded"):
+        raise PurchaseVerificationError(402, "The card check was not completed")
+
+    refund_id = None
+    if payment.get("status") == "captured":
+        try:
+            refund = client.payment.refund(payment_id, {
+                "amount": payment.get("amount"),
+                "notes": {"purpose": CARD_CHECK_PURPOSE},
+            })
+            refund_id = refund.get("id")
+        except Exception as e:
+            # The check itself succeeded; a failed refund is retried by hand from
+            # the dashboard. Log loudly so support sees it.
+            logger.error("razorpay.card_check.refund_failed payment_id=%s error=%s",
+                         payment_id, type(e).__name__)
+    card = payment.get("card") if isinstance(payment.get("card"), dict) else {}
+    return {
+        "payment_id": payment_id,
+        "amount": payment.get("amount"),
+        "currency": payment.get("currency"),
+        "refund_id": refund_id,
+        "card_country": card.get("country"),
+    }

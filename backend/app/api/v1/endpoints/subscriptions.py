@@ -116,12 +116,19 @@ def list_plans():
             return {"plans": [dict(r) for r in cur.fetchall()]}
 
 
+def _razorpay_for_everyone() -> bool:
+    from app.services.razorpay_service import razorpay_for_everyone
+    return razorpay_for_everyone()
+
+
 @router.get("/config")
 def get_payment_config():
     """Public endpoint: return publishable payment keys for the frontend."""
     return {
         "stripe_publishable_key": settings.STRIPE_PUBLISHABLE_KEY,
         "razorpay_key_id": settings.RAZORPAY_KEY_ID,
+        # "razorpay": every checkout (and the parental card check) uses Razorpay.
+        "payment_gateway": "razorpay" if _razorpay_for_everyone() else "auto",
         # INR prices are GST-inclusive when GST invoicing is on (plans/global-payments/tax.md).
         "gst_enabled": tax_invoices.is_enabled(),
     }
@@ -197,11 +204,10 @@ class CheckoutRequest(BaseModel):
 
 
 def _detect_country(request: Request) -> str:
-    """Resolve user country server-side. Cloudflare header is authoritative; falls back to config."""
-    cf = request.headers.get("cf-ipcountry", "")
-    if cf and cf not in ("XX", "T1"):  # XX = unknown, T1 = Tor
-        return cf
-    return settings.GEO_DEFAULT_COUNTRY
+    """Resolve the buyer's country server-side (same lookup as /geo/country, so
+    the currency shown on the pricing page is the one charged)."""
+    from app.core.geo import detect_country
+    return detect_country(request)
 
 
 @router.post("/checkout")
@@ -213,7 +219,8 @@ def create_checkout(request: Request, body: CheckoutRequest, uid: str = Depends(
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT stripe_price_id, base_price_inr_paise, razorpay_plan_id "
+                "SELECT stripe_price_id, base_price_cents, base_price_inr_paise, "
+                "razorpay_plan_id, razorpay_plan_id_usd "
                 "FROM plan_configs WHERE plan_id = %s AND is_active = true",
                 (body.plan_id,),
             )
@@ -222,8 +229,11 @@ def create_checkout(request: Request, body: CheckoutRequest, uid: str = Depends(
     if not row:
         raise HTTPException(status_code=404, detail="Plan not found")
 
+    from app.services.razorpay_service import razorpay_for_everyone
     if country == "IN":
-        return _razorpay_checkout(uid, body.plan_id, row)
+        return _razorpay_checkout(uid, body.plan_id, row, "INR")
+    if razorpay_for_everyone():
+        return _razorpay_checkout(uid, body.plan_id, row, "USD")
     return _stripe_checkout(uid, body.plan_id, row)
 
 
@@ -256,15 +266,21 @@ def _stripe_checkout(uid: str, plan_id: str, row) -> dict:
     return {"gateway": "stripe", "checkout_url": session.url}
 
 
-def _razorpay_checkout(uid: str, plan_id: str, row) -> dict:
+def _razorpay_checkout(uid: str, plan_id: str, row, currency: str = "INR") -> dict:
+    """Razorpay checkout in INR (India) or USD (everyone else when
+    PAYMENT_GATEWAY=razorpay). A Razorpay plan has one currency, so USD uses
+    razorpay_plan_id_usd; without it, a one-time order is the fallback."""
     if not settings.RAZORPAY_KEY_ID:
         raise HTTPException(status_code=503, detail="Razorpay not configured")
 
-    amount_paise = row.get("base_price_inr_paise")
-    if not amount_paise:
-        raise HTTPException(status_code=503, detail="INR price not configured for this plan")
-
-    razorpay_plan_id = row.get("razorpay_plan_id")
+    if currency == "USD":
+        amount = row.get("base_price_cents")
+        razorpay_plan_id = row.get("razorpay_plan_id_usd")
+    else:
+        amount = row.get("base_price_inr_paise")
+        razorpay_plan_id = row.get("razorpay_plan_id")
+    if not amount:
+        raise HTTPException(status_code=503, detail=f"{currency} price not configured for this plan")
 
     if razorpay_plan_id:
         # Recurring subscription — proper billing, Razorpay handles renewals
@@ -274,14 +290,14 @@ def _razorpay_checkout(uid: str, plan_id: str, row) -> dict:
             "gateway": "razorpay",
             "checkout_type": "subscription",
             "subscription_id": sub["id"],
-            "amount": amount_paise,
-            "currency": "INR",
+            "amount": amount,
+            "currency": currency,
             "key_id": settings.RAZORPAY_KEY_ID,
         }
     else:
         # Fallback: one-time order until plan is provisioned in Razorpay
         from app.services.razorpay_service import create_razorpay_order
-        order = create_razorpay_order(amount_paise, plan_id, uid)
+        order = create_razorpay_order(amount, plan_id, uid, currency)
         return {
             "gateway": "razorpay",
             "checkout_type": "order",

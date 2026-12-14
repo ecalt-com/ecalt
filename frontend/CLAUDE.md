@@ -221,7 +221,8 @@ Children CRUD, link-request approve/decline, card verification (start/confirm), 
 ## Key Features
 
 ### Payments (`Pricing.tsx`)
-- Country from `GeoContext`. `isIndia(country) && plan.base_price_inr_paise` → Razorpay; otherwise Stripe.
+- Country from `GeoContext` (display only; the backend picks the gateway and currency from the same IP lookup). Razorpay in India (INR); elsewhere Stripe, or Razorpay in USD when `PaymentConfig.paymentGateway === 'razorpay'`. Always follow the `gateway` in the `/subscriptions/checkout` answer.
+- **Parental card check**: `lib/cardCheck.ts` `runCardCheck()` — Stripe redirect, or Razorpay Checkout in the page (₹1/$1, refunded) confirmed with the Razorpay ids; used by `AddChildWizard` and `Family`.
 - **Stripe:** `POST /subscriptions/checkout` → redirect to `checkout_url`.
 - **Razorpay:** `loadRazorpayScript()`, backend returns `checkout_type: 'subscription' | 'order'`; open checkout.js with `razorpayKeyId` from `PaymentConfig`, then post the handler response back to the backend for verification.
 - Plan copy/icons (`PLAN_DETAILS`) are hardcoded in the frontend; prices/budgets come from the API.

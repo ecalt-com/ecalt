@@ -104,6 +104,7 @@ class PlanUpdate(BaseModel):
     is_active: Optional[bool] = None
     stripe_price_id: Optional[str] = None
     razorpay_plan_id: Optional[str] = None
+    razorpay_plan_id_usd: Optional[str] = None
 
 
 @router.patch("/plans/{plan_id}")
@@ -213,6 +214,23 @@ def provision_plan(plan_id: str, body: ProvisionRequest, _uid: str = Depends(get
                     (rp_plan_id, plan_id),
                 )
         result["razorpay"] = {"razorpay_plan_id": rp_plan_id}
+
+        # USD plan for customers outside India (PAYMENT_GATEWAY=razorpay). Needs
+        # Razorpay international payments; a failure is reported, not fatal.
+        if plan["base_price_cents"]:
+            try:
+                usd_plan_id = provision_razorpay_plan(
+                    plan_id, plan["name"], plan["base_price_cents"], currency="USD")
+            except ValueError as e:
+                result["razorpay_usd_error"] = str(e)
+            else:
+                with get_db() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE plan_configs SET razorpay_plan_id_usd = %s WHERE plan_id = %s",
+                            (usd_plan_id, plan_id),
+                        )
+                result["razorpay"]["razorpay_plan_id_usd"] = usd_plan_id
 
     return {"provisioned": result}
 

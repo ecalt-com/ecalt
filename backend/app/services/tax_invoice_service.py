@@ -470,13 +470,20 @@ def on_stripe_charge_refunded(charge) -> None:
 # ── backfill ──────────────────────────────────────────────────────────────────
 
 def _razorpay_uid_and_plan(client, payment: dict) -> tuple[Optional[str], Optional[str]]:
+    """Buyer and plan of a Razorpay payment. (None, None) for anything that is
+    not a sale, such as the parental card check (refunded at once)."""
+    from app.services.razorpay_service import CARD_CHECK_PURPOSE
     notes = payment.get("notes") if isinstance(payment.get("notes"), dict) else {}
+    if notes.get("purpose") == CARD_CHECK_PURPOSE:
+        return None, None
     if notes.get("uid"):
         return notes["uid"], notes.get("plan_id")
     try:
         if payment.get("order_id"):
             order = client.order.fetch(payment["order_id"])
             n = order.get("notes") if isinstance(order.get("notes"), dict) else {}
+            if n.get("purpose") == CARD_CHECK_PURPOSE:
+                return None, None
             if n.get("uid"):
                 return n["uid"], n.get("plan_id")
         if payment.get("invoice_id"):

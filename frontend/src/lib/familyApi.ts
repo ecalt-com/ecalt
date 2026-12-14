@@ -107,19 +107,38 @@ export const approveLinkRequest = (consentToken: string, token: string): Promise
 export const declineLinkRequest = (consentToken: string, token: string): Promise<LinkDecisionResponse> =>
   request(`/api/v1/family/link-requests/${encodeURIComponent(consentToken)}/decline`, { method: 'POST' }, token)
 
-// ── Card micro-verification (Stripe Checkout, setup mode) ────────────────────
+// ── Card micro-verification ──────────────────────────────────────────────────
+// Stripe: hosted Checkout in setup mode (redirect, nothing charged).
+// Razorpay (PAYMENT_GATEWAY=razorpay): INR 1 / USD 1 in Razorpay Checkout, refunded at once.
+// Paying parents: verified immediately (status 'verified', checkout_url back to /family).
 
-export const startCardVerification = (childUid: string, token: string): Promise<{ checkout_url: string }> =>
+export interface RazorpayCardCheck {
+  gateway: 'razorpay'
+  order_id: string
+  amount: number
+  currency: string
+  key_id: string
+}
+
+export type StartCardVerificationResponse =
+  | RazorpayCardCheck
+  | { checkout_url: string; status?: 'verified'; verification_method?: string }
+
+export const startCardVerification = (childUid: string, token: string): Promise<StartCardVerificationResponse> =>
   request(`/api/v1/family/children/${childUid}/verify/card`, { method: 'POST' }, token)
+
+export type CardVerificationProof =
+  | { session_id: string }
+  | { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
 
 export const confirmCardVerification = (
   childUid: string,
-  sessionId: string,
+  proof: CardVerificationProof,
   token: string,
 ): Promise<{ status: string; message?: string }> =>
   request(
     `/api/v1/family/children/${childUid}/verify/card/confirm`,
-    { method: 'POST', body: JSON.stringify({ session_id: sessionId }) },
+    { method: 'POST', body: JSON.stringify(proof) },
     token,
   )
 

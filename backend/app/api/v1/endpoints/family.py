@@ -749,6 +749,10 @@ def start_card_verification(child_uid: str, request: Request,
         return {"status": "verified", "verification_method": "paid_subscription",
                 "checkout_url": f"{settings.FRONTEND_URL}/family"}
 
+    from app.services.razorpay_service import razorpay_for_everyone
+    if razorpay_for_everyone():
+        return _start_razorpay_card_check(uid, child_uid, request)
+
     if not settings.STRIPE_SECRET_KEY:
         raise HTTPException(status_code=503, detail={
             "error": "not_configured", "message": "Card verification is temporarily unavailable.",
@@ -771,24 +775,88 @@ def start_card_verification(child_uid: str, request: Request,
             "error": "stripe_error", "message": "Could not start verification. Please try again.",
         })
 
+    _set_verification_pending(child_uid)
+    return {"checkout_url": session.url}
+
+
+def _set_verification_pending(child_uid: str) -> None:
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE child_settings SET verification_status = 'pending' WHERE child_uid = %s",
                 (child_uid,),
             )
-    return {"checkout_url": session.url}
+
+
+def _start_razorpay_card_check(uid: str, child_uid: str, request: Request) -> dict:
+    """Razorpay form of the card check (PAYMENT_GATEWAY=razorpay): INR 1 in
+    India or USD 1 elsewhere, refunded on confirmation. The browser opens
+    Razorpay Checkout with the order and posts the result to /verify/card/confirm."""
+    if not settings.RAZORPAY_KEY_ID:
+        raise HTTPException(status_code=503, detail={
+            "error": "not_configured", "message": "Card verification is temporarily unavailable.",
+        })
+    from app.core.geo import detect_country
+    from app.services.razorpay_service import create_card_check_order
+    try:
+        order = create_card_check_order(uid, child_uid, detect_country(request))
+    except Exception as e:
+        logger.error("card verification order failed parent=%s child=%s: %s", uid, child_uid, type(e).__name__)
+        raise HTTPException(status_code=502, detail={
+            "error": "gateway_error", "message": "Could not start verification. Please try again.",
+        })
+    _set_verification_pending(child_uid)
+    return {
+        "gateway": "razorpay",
+        "order_id": order["id"],
+        "amount": order["amount"],
+        "currency": order["currency"],
+        "key_id": settings.RAZORPAY_KEY_ID,
+    }
 
 
 class CardVerifyConfirmRequest(BaseModel):
-    session_id: str
+    # Stripe: the Checkout session id from the redirect.
+    session_id: Optional[str] = None
+    # Razorpay: the Checkout handler's response.
+    razorpay_order_id: Optional[str] = None
+    razorpay_payment_id: Optional[str] = None
+    razorpay_signature: Optional[str] = None
 
 
-@router.post("/children/{child_uid}/verify/card/confirm", summary="Confirm card verification after redirect")
-def confirm_card_verification(child_uid: str, body: CardVerifyConfirmRequest,
-                              request: Request, uid: str = Depends(get_parent_session)):
-    verify_parent_of(uid, child_uid)
-    parent = _require_adult_parent(uid)
+def _confirm_razorpay_card_check(uid: str, child_uid: str, body: "CardVerifyConfirmRequest") -> dict:
+    """Checks the Razorpay card-check payment and refunds it. Returns the
+    details recorded on the consent event."""
+    from app.services.razorpay_service import (
+        PurchaseVerificationError, confirm_card_check, verify_razorpay_signature,
+    )
+    if not (body.razorpay_order_id and body.razorpay_payment_id and body.razorpay_signature):
+        raise HTTPException(status_code=400, detail={
+            "error": "invalid_session", "message": "Verification details are missing.",
+        })
+    if not verify_razorpay_signature(body.razorpay_order_id, body.razorpay_payment_id,
+                                     body.razorpay_signature):
+        raise HTTPException(status_code=400, detail={
+            "error": "invalid_session", "message": "Verification could not be confirmed.",
+        })
+    try:
+        result = confirm_card_check(uid, child_uid, body.razorpay_order_id, body.razorpay_payment_id)
+    except PurchaseVerificationError as e:
+        code = {403: "session_mismatch", 402: "verification_incomplete"}.get(e.status, "gateway_error")
+        raise HTTPException(status_code=e.status, detail={"error": code, "message": e.message})
+    return {
+        "razorpay_order": body.razorpay_order_id,
+        "razorpay_payment": result["payment_id"],
+        "razorpay_refund": result["refund_id"],
+        "card_country": result["card_country"],
+    }
+
+
+def _confirm_stripe_card_check(uid: str, child_uid: str, body: CardVerifyConfirmRequest) -> dict:
+    if not body.session_id:
+        raise HTTPException(status_code=400, detail={
+            "error": "invalid_session", "message": "Verification session not found.",
+        })
     if not settings.STRIPE_SECRET_KEY:
         raise HTTPException(status_code=503, detail={
             "error": "not_configured", "message": "Card verification is temporarily unavailable.",
@@ -813,6 +881,18 @@ def confirm_card_verification(child_uid: str, body: CardVerifyConfirmRequest,
         raise HTTPException(status_code=400, detail={
             "error": "verification_incomplete", "message": "Verification was not completed.",
         })
+    return {"stripe_session": body.session_id}
+
+
+@router.post("/children/{child_uid}/verify/card/confirm", summary="Confirm card verification after redirect")
+def confirm_card_verification(child_uid: str, body: CardVerifyConfirmRequest,
+                              request: Request, uid: str = Depends(get_parent_session)):
+    verify_parent_of(uid, child_uid)
+    parent = _require_adult_parent(uid)
+    if body.razorpay_payment_id:
+        details = _confirm_razorpay_card_check(uid, child_uid, body)
+    else:
+        details = _confirm_stripe_card_check(uid, child_uid, body)
 
     with get_db() as conn:
         with conn.cursor() as cur:
@@ -831,7 +911,7 @@ def confirm_card_verification(child_uid: str, body: CardVerifyConfirmRequest,
                 method="card",
                 jurisdiction=dict(jrow).get("jurisdiction") if jrow else None,
                 ip_hash=hash_ip(client_ip(request)),
-                details={"stripe_session": body.session_id},
+                details=details,
                 cur=cur,
             )
     invalidate_status_cache(child_uid)

@@ -12,6 +12,8 @@
 | T1 | **Razorpay: register `https://ecalt-dev.vercel.app` as a website on the test-mode account** (Dashboard → Test mode → Account & Settings → website details; or ask Razorpay support to whitelist it for key `rzp_test_StPjb40VMrIlPb`). Checkout on dev fails today with `BAD_REQUEST_ERROR` "Payment blocked as website does not match registered website(s)" (`payment_risk_check_failed`, seen 2026-12-14). Always test on this stable alias, not per-deploy preview URLs | User (Razorpay Dashboard) | Any test-mode payment on dev |
 | T2 | After T1: run a test-mode Razorpay checkout on dev (verify route + capture wait, GST invoice issued) | Claude | — |
 | T3 | Before launch: production domain registered on the **live** Razorpay account | User | Live payments, international enablement |
+| T5 | **Razorpay: request International payments** (Account & Settings → International payments → Activate, or ask support). Banking-partner approval; without it USD plans can't be created and foreign cards are refused | User (Razorpay Dashboard) | `PAYMENT_GATEWAY=razorpay` on prod |
+| T6 | After T5: Admin → Pricing Plans → Provision (Razorpay) for each paid plan, which now also creates the USD plan (`razorpay_usd_error` in the answer if international is still off); then set `PAYMENT_GATEWAY=razorpay` on prod | Claude | Selling abroad |
 | T4 | GST go-live checklist ([tax.md](tax.md)): CA sign-off, LUT, price decision, migration 033 on prod, Railway prod env, webhook events | User + Claude | GST on prod |
 
 
@@ -21,7 +23,8 @@
 
 | # | Decision | Answer | Notes |
 |---|---|---|---|
-| D1 | Provider / region | **Decided: Stripe stays.** Razorpay (India entity) for India in INR. Stripe for everyone else | Razorpay's international/multi-currency path (blueprint §12) is out of scope. The Payments Core is provider-agnostic and runs both providers through one pipeline |
+| D1 | Provider / region | ~~Stripe stays~~ **Superseded by D1b** (2026-12-14) | — |
+| D1b | Provider / region | **Decided 2026-12-14: Razorpay for everything "for now".** India pays INR, everyone else USD, both on Razorpay. Stripe code stays, switched by `PAYMENT_GATEWAY` (`auto` = Razorpay India + Stripe elsewhere; `razorpay` = Razorpay for all). The parental card check moves to Razorpay too (INR 1 / USD 1, refunded at once) | Needs Razorpay **international payments** approved (banking-partner review) before customers abroad can pay. Until then keep production on `auto`. USD needs a second Razorpay plan per tier (`plan_configs.razorpay_plan_id_usd`, migration 034) |
 | D5 | Products | **Decided: both** subscriptions and one-time purchases | What we sell one-time is still open (D5b) |
 | D2 | Capture mode | Recommend **auto-capture** (Razorpay default; Stripe default) | Nothing needs a pre-capture check |
 | D3 | Entitlement trigger | **Captured money only** (`payment.captured` / `order.paid`; Stripe `checkout.session.completed` with `payment_status=paid`, `invoice.paid`) | Never `authorized`, never the browser |

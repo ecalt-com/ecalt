@@ -68,7 +68,7 @@ export default function Pricing() {
   const { ensureParentUnlock } = useProfiles()
   const { plan: currentPlan, plans, loading: loadingPlans } = useSubscription()
   const { country, loading: loadingGeo } = useGeo()
-  const { razorpayKeyId, gstEnabled } = usePaymentConfig()
+  const { razorpayKeyId, gstEnabled, paymentGateway } = usePaymentConfig()
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null)
 
   const handleRazorpayCheckout = async (
@@ -301,7 +301,9 @@ export default function Pricing() {
               ? ' '
               : isIndia(country)
                 ? 'All prices in INR · Cancel anytime · Powered by Razorpay'
-                : 'All prices in USD · Cancel anytime · Powered by Stripe'}
+                : paymentGateway === 'razorpay'
+                  ? 'All prices in USD · Cancel anytime · Powered by Razorpay'
+                  : 'All prices in USD · Cancel anytime · Powered by Stripe'}
           </p>
 
           <CouponApply />

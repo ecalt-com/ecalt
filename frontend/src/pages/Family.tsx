@@ -14,11 +14,12 @@ import { useAuth } from '../lib/AuthContext'
 import { useProfiles } from '../lib/ProfileContext'
 import { useToast } from '../lib/ToastContext'
 import { apiErrorCode, type ApiError } from '../lib/api'
+import { runCardCheck, CardCheckError } from '../lib/cardCheck'
+import { usePaymentConfig } from '../lib/PaymentConfig'
 import {
   claimChildren,
   getChildren,
   setParentPin,
-  startCardVerification,
   confirmCardVerification,
   type FamilyChild,
 } from '../lib/familyApi'
@@ -96,6 +97,10 @@ function ChangePinModal({ onClose }: { onClose: () => void }) {
 
 export default function Family() {
   const { user, loading: authLoading, getToken, refreshRole } = useAuth()
+  const { paymentGateway } = usePaymentConfig()
+  const cardCheckCopy = paymentGateway === 'razorpay'
+    ? '₹1 (or $1) is charged and refunded straight away.'
+    : '€0/₹0 — card check only, nothing is charged.'
   const { addToast } = useToast()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -178,7 +183,7 @@ export default function Family() {
       const token = await getToken()
       if (!token) return
       try {
-        await confirmCardVerification(childUid, sessionId, token)
+        await confirmCardVerification(childUid, { session_id: sessionId }, token)
         addToast('Card verified — account activated ✓')
         loadChildren()
       } catch (err: unknown) {
@@ -201,21 +206,29 @@ export default function Family() {
     if (verifyingUid) return
     setVerifyingUid(child.child_uid)
     try {
-      const token = await getToken()
-      if (!token) return
-      const { checkout_url } = await startCardVerification(child.child_uid, token)
-      window.location.href = checkout_url
+      const result = await runCardCheck(child.child_uid, getToken, user?.email)
+      if (result === 'redirected') return
+      if (result === 'verified') {
+        addToast('Card verified — account activated ✓')
+        loadChildren()
+      }
+      setVerifyingUid(null)
     } catch (err: unknown) {
       const code = apiErrorCode(err)
       addToast(
         code === 'not_configured'
           ? 'Card verification is temporarily unavailable.'
-          : 'Could not start card verification. Please try again.',
+          : code === 'verification_incomplete'
+            ? "The card check wasn't completed. Please try again."
+            : err instanceof CardCheckError
+              ? err.message
+              : 'Could not start card verification. Please try again.',
         'error',
       )
       setVerifyingUid(null)
     }
   }
+
 
   if (authLoading || !user) {
     return (
@@ -345,7 +358,7 @@ export default function Family() {
                   {needsCardVerification(child) && (
                     <div className="mt-4 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 flex items-center justify-between gap-3 flex-wrap">
                       <p className="text-xs text-amber-800 dark:text-amber-300">
-                        A quick card check activates this account. €0/₹0 — card check only, nothing is charged.
+                        A quick card check activates this account. {cardCheckCopy}
                       </p>
                       <button
                         onClick={() => handleVerifyCard(child)}

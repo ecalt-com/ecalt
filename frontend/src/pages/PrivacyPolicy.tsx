@@ -105,7 +105,7 @@ export default function PrivacyPolicy() {
             <p className="font-medium text-slate-700 dark:text-slate-200 pt-2">How we verify it's really a parent:</p>
             <ul className="list-disc list-inside space-y-1 pl-1">
               <li><span className="font-medium">Email-plus</span> (teens 13+ in most countries): your emailed approval, plus a delayed follow-up notice with a one-click "this wasn't me" link that suspends the account immediately.</li>
-              <li><span className="font-medium">Card verification</span> (all under-13s, and all minors in India): a card check via our payment processor confirms an adult is consenting. Nothing is charged and no card details are stored by us.</li>
+              <li><span className="font-medium">Card verification</span> (all under-13s, and all minors in India): a card check via our payment processor confirms an adult is consenting. Any small check amount (at most ₹1 or $1) is refunded straight away, and no card details are stored by us.</li>
             </ul>
             <p className="font-medium text-slate-700 dark:text-slate-200 pt-2">Age thresholds by region:</p>
             <p>

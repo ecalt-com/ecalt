@@ -36,3 +36,11 @@ Playwright against the Vercel dev deployment + Railway dev with test keys: Razor
 - Pricing page (India): show "incl. GST" under INR prices.
 - Optional later: ask Indian parents for their state at checkout (saves a correct place of supply for inter-state IGST); send it to the backend for `Evidence.state_code`.
 - Admin: **Tax** tab: month picker, documents table with PDF links, three CSV download buttons (`/admin/tax/reports/register|b2cs|exports?month=`), and a "Backfill last N days" button (`POST /admin/tax/backfill?days=`).
+
+
+## Razorpay for everyone (D1b): BUILT 2026-12-14
+
+- `PaymentConfig.paymentGateway` from `/subscriptions/config` `payment_gateway` (`auto` | `razorpay`).
+- Pricing: footer says "Powered by Razorpay" for USD when `razorpay`; checkout already follows the backend's `gateway` and `currency`.
+- Card check: `lib/cardCheck.ts` `runCardCheck(childUid, getToken, email)` → `'verified' | 'redirected' | 'cancelled'`. Razorpay opens Checkout with the order from `/verify/card` and posts `{razorpay_order_id, razorpay_payment_id, razorpay_signature}` to `/verify/card/confirm`; Stripe keeps the redirect + `verify_session` return leg. Used by `AddChildWizard` (shows "Card verified" in place) and `Family`.
+- Copy: "nothing is charged" now depends on the gateway (wizard, family dashboard); Parents and Privacy Policy say "at most ₹1 or $1, refunded straight away".

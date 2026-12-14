@@ -117,7 +117,7 @@ export default function Parents() {
                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1">Identity verification, where required</p>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   For younger children, and for all minors in India, regulations require a stronger signal
-                  that a real adult consented. We use a quick card check (₹0/€0 — nothing is charged, no card
+                  that a real adult consented. We use a quick card check (at most ₹1 or $1, refunded straight away; no card
                   stored). Elsewhere, email approval plus a follow-up notice is enough.
                 </p>
               </div>

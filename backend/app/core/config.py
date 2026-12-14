@@ -60,6 +60,14 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_ID: str = ""
     RAZORPAY_KEY_SECRET: str = ""
     RAZORPAY_WEBHOOK_SECRET: str = ""
+    # "auto": Razorpay in India (INR), Stripe elsewhere (USD).
+    # "razorpay": Razorpay for everyone; outside India in USD (needs Razorpay
+    # international payments approved). Stripe is then unused, including for the
+    # parental card check. plans/global-payments/README.md (decision D1b).
+    PAYMENT_GATEWAY: str = "auto"
+    # Parental card check on Razorpay: a tiny charge refunded at once.
+    CARD_CHECK_AMOUNT_INR_PAISE: int = 100   # INR 1
+    CARD_CHECK_AMOUNT_USD_CENTS: int = 100   # USD 1
 
     # GST tax invoices (plans/global-payments/tax.md). Off until ECALT's GSTIN
     # is configured; an invalid GSTIN keeps it off (logged at startup).
