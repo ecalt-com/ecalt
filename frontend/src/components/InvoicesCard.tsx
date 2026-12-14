@@ -7,7 +7,7 @@ import { downloadMyInvoice, formatMinor, listMyInvoices, type TaxDocument } from
 /** GST invoices and credit notes for the signed-in account holder.
  *  Renders nothing while GST invoicing is off or the call fails. */
 export default function InvoicesCard() {
-  const { getToken } = useAuth()
+  const { getToken, user } = useAuth()
   const { addToast } = useToast()
   const [docs, setDocs] = useState<TaxDocument[] | null>(null)
   const [enabled, setEnabled] = useState(false)
@@ -16,6 +16,7 @@ export default function InvoicesCard() {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
+      if (!user) return
       const token = await getToken()
       if (!token) return
       try {
@@ -28,7 +29,7 @@ export default function InvoicesCard() {
       }
     })()
     return () => { cancelled = true }
-  }, [getToken])
+  }, [getToken, user])
 
   const download = async (doc: TaxDocument) => {
     setDownloading(doc.id)

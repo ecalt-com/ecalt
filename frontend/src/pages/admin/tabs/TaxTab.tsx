@@ -5,6 +5,7 @@ import {
   adminDownloadTaxDocument, adminDownloadTaxReport, adminTaxBackfill, adminTaxDocuments, formatMinor,
   SUPPLY_LABEL, type AdminTaxDocument, type BackfillResult, type TaxReport,
 } from '../../../lib/invoicesApi'
+import { useAuth } from '../../../lib/AuthContext'
 
 interface TaxTabProps {
   getToken: () => Promise<string | null>
@@ -22,6 +23,9 @@ function currentMonth(): string {
 }
 
 export function TaxTab({ getToken }: TaxTabProps) {
+  // getToken is stable; depend on the user so the tab loads once the session
+  // is restored (before that getToken() returns null).
+  const { user } = useAuth()
   const [month, setMonth] = useState(currentMonth)
   const [docs, setDocs] = useState<AdminTaxDocument[]>([])
   const [enabled, setEnabled] = useState<boolean | null>(null)
@@ -40,8 +44,8 @@ export function TaxTab({ getToken }: TaxTabProps) {
     setLoading(true)
     setError(null)
     try {
-      const token = await getToken()
-      if (!token) return
+      const token = user ? await getToken() : null
+      if (!token) return  // stay on the spinner until signed in
       const res = await adminTaxDocuments(month, token)
       if (id !== latest.current) return
       setEnabled(res.enabled)
@@ -51,9 +55,9 @@ export function TaxTab({ getToken }: TaxTabProps) {
       setError(e instanceof Error ? e.message : 'Could not load documents')
       setDocs([])
     } finally {
-      if (id === latest.current) setLoading(false)
+      if (id === latest.current && user) setLoading(false)
     }
-  }, [getToken, month])
+  }, [getToken, month, user])
 
   useEffect(() => { load() }, [load])
 
