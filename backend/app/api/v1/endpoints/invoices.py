@@ -14,13 +14,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from app.core.auth import get_account_holder, get_admin_user
-from app.services import tax_invoice_pdf, tax_invoice_service as tax
+from app.services import tax_invoice_service as tax
 
 router = APIRouter()
 admin_router = APIRouter()
 
 
 def _pdf_response(doc: dict) -> Response:
+    # Imported here so a missing PDF library can only break PDF downloads,
+    # never app start-up.
+    from app.services import tax_invoice_pdf
     pdf = tax_invoice_pdf.render(doc)
     filename = doc["number"].replace("/", "-") + ".pdf"
     return Response(
