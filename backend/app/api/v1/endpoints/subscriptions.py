@@ -122,6 +122,8 @@ def get_payment_config():
     return {
         "stripe_publishable_key": settings.STRIPE_PUBLISHABLE_KEY,
         "razorpay_key_id": settings.RAZORPAY_KEY_ID,
+        # INR prices are GST-inclusive when GST invoicing is on (plans/global-payments/tax.md).
+        "gst_enabled": tax_invoices.is_enabled(),
     }
 
 

@@ -20,6 +20,7 @@ import { AIProvidersTab } from './admin/tabs/AIProvidersTab'
 import { UsersTab } from './admin/tabs/UsersTab'
 import { CouponsTab } from './admin/tabs/CouponsTab'
 import { RevenueTab } from './admin/tabs/RevenueTab'
+import { TaxTab } from './admin/tabs/TaxTab'
 import { RetentionTab } from './admin/tabs/RetentionTab'
 import { FunnelTab } from './admin/tabs/FunnelTab'
 import { ContentTab } from './admin/tabs/ContentTab'
@@ -593,6 +594,8 @@ export default function Admin() {
           )}
 
           {tab === 'revenue' && <RevenueTab revenue={revenue} />}
+
+          {tab === 'tax' && <TaxTab getToken={getToken} />}
 
           {tab === 'retention' && <RetentionTab retentionData={retentionData} />}
 

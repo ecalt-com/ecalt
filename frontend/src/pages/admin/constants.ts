@@ -42,6 +42,7 @@ export const TABS = [
   { id: 'users',                   label: 'Users' },
   { id: 'coupons',                 label: 'Coupons' },
   { id: 'revenue',                 label: 'Revenue' },
+  { id: 'tax',                     label: 'Tax (GST)' },
   { id: 'retention',               label: 'Retention' },
   { id: 'funnel',                  label: 'Funnel' },
   { id: 'content',                 label: 'Content' },

@@ -68,7 +68,7 @@ export default function Pricing() {
   const { ensureParentUnlock } = useProfiles()
   const { plan: currentPlan, plans, loading: loadingPlans } = useSubscription()
   const { country, loading: loadingGeo } = useGeo()
-  const { razorpayKeyId } = usePaymentConfig()
+  const { razorpayKeyId, gstEnabled } = usePaymentConfig()
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null)
 
   const handleRazorpayCheckout = async (
@@ -263,6 +263,9 @@ export default function Pricing() {
                     {plan.base_price_cents > 0 && (
                       <span className="text-xs text-slate-400 dark:text-slate-500">/month</span>
                     )}
+                    {gstEnabled && plan.base_price_cents > 0 && !loadingGeo && isIndia(country) && plan.base_price_inr_paise ? (
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">incl. GST</p>
+                    ) : null}
                   </div>
 
                   <ul className="space-y-2 mb-6 flex-1">

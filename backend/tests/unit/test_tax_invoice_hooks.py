@@ -246,3 +246,17 @@ class TestBackfillReportsErrors:
             counts = tax.backfill(3)
         assert counts["razorpay_payments"] == 0
         assert counts["errors"] and "Too many requests" in counts["errors"][0]
+
+
+class TestPaymentConfigFlag:
+    def test_config_reports_gst(self, monkeypatch):
+        from app.main import app
+        monkeypatch.setattr(settings, "GST_ENABLED", False)
+        with TestClient(app) as c:
+            assert c.get("/api/v1/subscriptions/config").json()["gst_enabled"] is False
+        monkeypatch.setattr(settings, "GST_ENABLED", True)
+        monkeypatch.setattr(settings, "GST_GSTIN", "29ZZZZZ0000Z1ZM")
+        monkeypatch.setattr(settings, "GST_LEGAL_NAME", "X")
+        monkeypatch.setattr(settings, "GST_ADDRESS", "Y")
+        with TestClient(app) as c:
+            assert c.get("/api/v1/subscriptions/config").json()["gst_enabled"] is True

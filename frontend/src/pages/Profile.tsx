@@ -5,6 +5,7 @@ import clsx from 'clsx'
 import Navigation from '../components/Navigation'
 import LanguageSetting from '../components/LanguageSetting'
 import PageMeta from '../components/PageMeta'
+import InvoicesCard from '../components/InvoicesCard'
 import { useAuth } from '../lib/AuthContext'
 import { useToast } from '../lib/ToastContext'
 import { useSubscription } from '../lib/SubscriptionContext'
@@ -345,6 +346,8 @@ export default function Profile() {
               <p className="text-xs text-slate-400">No active plan.</p>
             )}
           </div>
+
+          <InvoicesCard />
 
           {/* Notifications card */}
           <div className="glass-card rounded-2xl p-5 mb-5">
