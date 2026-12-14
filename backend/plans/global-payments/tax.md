@@ -1,7 +1,7 @@
 # GST Tax Invoicing (D6)
 
 **Basis:** ECALT is a company registered in India (decided 2026-12-13). It sells online learning to consumers in India through Razorpay (INR) and to consumers abroad through Stripe (USD).
-**Status (2026-12-14):** built on `feature/dev` behind `GST_ENABLED` (default off). Migration `033_tax_invoices.sql` applied to the **dev** DB only. Railway **dev** has `GST_ENABLED=true` with a synthetic GSTIN `29ZZZZZ0000Z1ZM` ("ECALT DEV TEST"); verified there: a real Razorpay test-mode payment (₹799) → `INV/26-27/000001` (677.12 + CGST 60.94 + SGST 60.94), PDF, register/B2C CSVs, idempotent backfill. Not on prod. Frontend (Invoices list, admin Tax tab) not built: see frontend-changes.md.
+**Status (2026-12-14):** built on `feature/dev` behind `GST_ENABLED` (default off). Migration `033_tax_invoices.sql` applied to the **dev** DB only. Railway **dev** has `GST_ENABLED=true` with a synthetic GSTIN `29ZZZZZ0000Z1ZM` ("ECALT DEV TEST"); verified there: a real Razorpay test-mode payment (₹799) → `INV/26-27/000001` (677.12 + CGST 60.94 + SGST 60.94), PDF, register/B2C CSVs, idempotent backfill. Frontend built the same day: Profile **Invoices** card, Admin **Tax (GST)** tab, "incl. GST" on INR prices (only when `/subscriptions/config` says `gst_enabled`); `e2e/gst-invoices.authed.spec.ts` passes 3× in a row on dev. Not on prod.
 **Not tax advice.** Every line marked **VERIFY** needs the chartered accountant's sign-off before `GST_ENABLED` goes on in production.
 
 ## Rules implemented
