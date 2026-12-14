@@ -492,7 +492,8 @@ def _razorpay_uid_and_plan(client, payment: dict) -> tuple[Optional[str], Option
 
 def backfill(days: int = 3) -> dict:
     """Issue any invoice or credit note missing for the last `days` days."""
-    counts = {"razorpay_payments": 0, "razorpay_refunds": 0, "stripe_invoices": 0, "stripe_refunds": 0}
+    counts = {"razorpay_payments": 0, "razorpay_refunds": 0, "stripe_invoices": 0, "stripe_refunds": 0,
+              "errors": []}
     if not is_enabled():
         return counts
     since = int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp())
@@ -522,8 +523,9 @@ def backfill(days: int = 3) -> dict:
                 if len(page) < 100:
                     break
                 skip += 100
-        except Exception:
+        except Exception as e:
             logger.exception("gst.backfill.razorpay_failed")
+            counts["errors"].append(f"razorpay: {type(e).__name__}: {e}"[:200])
 
     if settings.STRIPE_SECRET_KEY:
         try:
@@ -535,10 +537,14 @@ def backfill(days: int = 3) -> dict:
             for ref in stripe.Refund.list(created={"gte": since}, limit=100).auto_paging_iter():
                 on_stripe_refund(ref)
                 counts["stripe_refunds"] += 1
-        except Exception:
+        except Exception as e:
             logger.exception("gst.backfill.stripe_failed")
+            counts["errors"].append(f"stripe: {type(e).__name__}: {e}"[:200])
 
-    logger.info("gst.backfill.done", extra=counts)
+    if counts["errors"]:
+        logger.error("gst.backfill.incomplete", extra={"errors": counts["errors"]})
+    else:
+        logger.info("gst.backfill.done", extra={k: v for k, v in counts.items() if k != "errors"})
     return counts
 
 

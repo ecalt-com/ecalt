@@ -29,6 +29,8 @@ FastAPI service behind ECALT: AI-generated learning journeys, chat, quizzes, pay
 cd backend
 source .venv/bin/activate                   # a legacy venv/ also exists — use .venv
 pip install -r requirements.txt
+# Railway's Dockerfile installs requirements.lock, NOT requirements.txt: after adding a package,
+# regenerate the lock (command in its header) or the deploy crashes on import.
 cp .env.example .env
 uvicorn app.main:app --reload --port 8000   # OpenAPI docs at http://localhost:8000/docs
 

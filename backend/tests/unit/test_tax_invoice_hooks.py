@@ -233,3 +233,16 @@ class TestWebhooksCallHooks:
             r = anon.post("/api/v1/subscriptions/webhook", content=b"{}", headers={"stripe-signature": "x"})
         assert r.status_code == 200
         hook.assert_called_once_with({"id": "in_1"})
+
+
+class TestBackfillReportsErrors:
+    def test_provider_failure_is_reported_not_hidden(self, gst_on, monkeypatch):
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_ID", "rzp_test_x")
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "s")
+        monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "")
+        client = MagicMock()
+        client.payment.all.side_effect = RuntimeError("Too many requests")
+        with patch("app.services.razorpay_service.get_razorpay_client", return_value=client):
+            counts = tax.backfill(3)
+        assert counts["razorpay_payments"] == 0
+        assert counts["errors"] and "Too many requests" in counts["errors"][0]
