@@ -5,8 +5,8 @@ import pytest
 
 from app.services import gst
 
-KA = "29AAGCB7383J1Z4"     # a valid Karnataka GSTIN (checksum verified)
-MH = "27AAPFU0939F1ZV"     # a valid Maharashtra GSTIN
+KA = "29ZZZZZ0000Z1ZM"     # synthetic Karnataka GSTIN (valid checksum, no real holder)
+MH = "27ZZZZZ0000Z1ZQ"     # synthetic Maharashtra GSTIN
 
 
 def supplier(gstin=KA, lut="AD290000000000X"):
@@ -19,7 +19,7 @@ class TestGstin:
     def test_valid(self, g):
         assert gst.gstin_is_valid(g)
 
-    @pytest.mark.parametrize("g", ["", "27AAPFU0939F1ZX", "99AAPFU0939F1ZV", "27AAPFU0939F1Z", "27AAPFU0939F0ZV"])
+    @pytest.mark.parametrize("g", ["", "27ZZZZZ0000Z1ZR", "99ZZZZZ0000Z1ZQ", "27ZZZZZ0000Z1Z", "27ZZZZZ0000Z0ZQ"])
     def test_invalid(self, g):
         assert not gst.gstin_is_valid(g)
 

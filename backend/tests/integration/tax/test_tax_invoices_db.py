@@ -18,7 +18,7 @@ UID = "uid_tax_parent"
 @pytest.fixture(autouse=True)
 def gst_on(monkeypatch, db):
     monkeypatch.setattr(settings, "GST_ENABLED", True)
-    monkeypatch.setattr(settings, "GST_GSTIN", "29AAGCB7383J1Z4")
+    monkeypatch.setattr(settings, "GST_GSTIN", "29ZZZZZ0000Z1ZM")
     monkeypatch.setattr(settings, "GST_LEGAL_NAME", "ECALT Private Limited")
     monkeypatch.setattr(settings, "GST_ADDRESS", "1 MG Road, Bengaluru 560001")
     monkeypatch.setattr(settings, "GST_LUT_ARN", "AD2903260000001")
@@ -44,7 +44,7 @@ def test_issues_numbered_invoice_with_buyer_and_tax(db):
     assert (doc["supply_type"], doc["place_of_supply"]) == ("intra_state", "29")
     assert (doc["taxable_minor"], doc["cgst_minor"], doc["sgst_minor"]) == (16864, 1518, 1518)
     assert doc["inr_gross_paise"] == 19900
-    assert doc["supplier"]["gstin"] == "29AAGCB7383J1Z4"
+    assert doc["supplier"]["gstin"] == "29ZZZZZ0000Z1ZM"
 
 
 def test_same_payment_twice_gives_same_invoice(db):
@@ -86,7 +86,7 @@ def test_disabled_or_before_effective_date_issues_nothing(db, monkeypatch):
     monkeypatch.setattr(settings, "GST_EFFECTIVE_FROM", "2027-01-01")
     assert tax.issue_invoice(purchase()) is None
     monkeypatch.setattr(settings, "GST_EFFECTIVE_FROM", "")
-    monkeypatch.setattr(settings, "GST_GSTIN", "29AAGCB7383J1Z5")  # bad checksum
+    monkeypatch.setattr(settings, "GST_GSTIN", "29ZZZZZ0000Z1ZN")  # bad checksum
     assert tax.issue_invoice(purchase()) is None
 
 

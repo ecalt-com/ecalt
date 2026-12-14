@@ -19,7 +19,7 @@ UID = "uid_parent_1"
 @pytest.fixture
 def gst_on(monkeypatch):
     monkeypatch.setattr(settings, "GST_ENABLED", True)
-    monkeypatch.setattr(settings, "GST_GSTIN", "29AAGCB7383J1Z4")
+    monkeypatch.setattr(settings, "GST_GSTIN", "29ZZZZZ0000Z1ZM")
     monkeypatch.setattr(settings, "GST_LEGAL_NAME", "ECALT Private Limited")
     monkeypatch.setattr(settings, "GST_ADDRESS", "Bengaluru")
 
@@ -36,7 +36,7 @@ def _doc(**over):
         "gross_minor": 19900, "taxable_minor": 16864, "cgst_minor": 1518, "sgst_minor": 1518,
         "igst_minor": 0, "tax_rate_bp": 1800, "supply_type": "intra_state", "place_of_supply": "29",
         "fx_rate_inr": None, "inr_gross_paise": 19900,
-        "supplier": {"gstin": "29AAGCB7383J1Z4", "legal_name": "ECALT Private Limited",
+        "supplier": {"gstin": "29ZZZZZ0000Z1ZM", "legal_name": "ECALT Private Limited",
                      "trade_name": "ECALT", "address": "Bengaluru", "state_code": "29", "lut_arn": "AD29"},
         "evidence": {},
     }
@@ -50,7 +50,7 @@ class TestConfig:
         assert not tax.is_enabled()
 
     def test_invalid_gstin_keeps_it_off(self, gst_on, monkeypatch):
-        monkeypatch.setattr(settings, "GST_GSTIN", "29AAGCB7383J1Z5")
+        monkeypatch.setattr(settings, "GST_GSTIN", "29ZZZZZ0000Z1ZN")
         assert not tax.is_enabled()
 
     def test_missing_address_keeps_it_off(self, gst_on, monkeypatch):
